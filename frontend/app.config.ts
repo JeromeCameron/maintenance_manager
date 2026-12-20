@@ -1,8 +1,8 @@
 export default defineAppConfig({
   ui: {
     colors: {
-      primary: "blue",
-      neutral: "slate",
+      primary: "steel",
+      neutral: "enamel",
     },
     table: {
       slots: {

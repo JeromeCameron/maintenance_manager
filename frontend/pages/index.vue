@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import type { Asset, WorkOrder, Downtime, AssetPM } from "~/types"
+import type { Asset, WorkOrder, Downtime, AssetPM, Location } from "~/types"
+import type { AndonGroup, AttentionItem } from "~/types/dashboard"
 
 const { get } = useApi()
 const colorMode = useColorMode()
-const chartTheme = computed(() => ({ mode: colorMode.value === "dark" ? "dark" as const : "light" as const }))
-const chartTextColor = computed(() => colorMode.value === "dark" ? "#f1f5f9" : "#0f172a")
+const isDark = computed(() => colorMode.value === "dark")
 
-const { data: assets } = await useAsyncData("assets", () => get<Asset[]>("/assets"))
+const { data: assets, refresh: refreshAssets } = await useAsyncData("assets", () => get<Asset[]>("/assets"))
+const { data: locations } = await useAsyncData("depots", () => get<Location[]>("/depots"))
 const { data: workOrders } = await useAsyncData("work-orders", () => get<WorkOrder[]>("/work-orders"))
 const { data: downtimes } = await useAsyncData("downtimes", () => get<Downtime[]>("/downtimes"))
 
-interface ReactivityStats { total: number; planned: number; unplanned: number; planned_pct: number; unplanned_pct: number }
 interface ReactivityTrendMonth { month: string; total: number; planned: number; unplanned: number; planned_pct: number; unplanned_pct: number }
-const { data: reactivity } = await useAsyncData("wo-reactivity", () => get<ReactivityStats>("/work-orders/reactivity"))
 const { data: reactivityTrend } = await useAsyncData("wo-reactivity-trend", () => get<ReactivityTrendMonth[]>("/work-orders/reactivity/trend?months=6"))
 
 interface MonthlyMetrics {
@@ -28,440 +27,301 @@ interface MonthlyMetrics {
 const { data: monthlyMetrics } = await useAsyncData("downtime-metrics", () => get<MonthlyMetrics[]>("/downtimes/monthly-metrics?months=6"))
 const { data: assetPMs } = await useAsyncData("asset-pms", () => get<AssetPM[]>("/maintenance/asset-pms"))
 
-// ── Status colour maps ─────────────────────────────────────────
-const statusColors: Record<string, string> = {
-  operational: "success", maintenance: "warning", out_of_service: "error", disposed: "neutral",
-}
-const statusHex: Record<string, string> = {
-  operational: "#1d4ed8", maintenance: "#3b82f6", out_of_service: "#93c5fd", disposed: "#bfdbfe",
-}
-const statusOrder = ["operational", "maintenance", "out_of_service", "disposed"]
-const woStatusColors: Record<string, string> = {
-  requested: "info", in_progress: "warning", completed: "success", on_hold: "neutral", cancelled: "error",
-}
+// ── Dates ──────────────────────────────────────────────────────
+const now = new Date()
+const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+const DAY_MS = 86_400_000
+const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+const prevMonthLabel = prevMonthDate.toLocaleString("default", { month: "long" })
 
-// ── Asset stats ────────────────────────────────────────────────
-const assetsByStatus = computed(() => {
-  const counts: Record<string, number> = {}
-  for (const a of assets.value ?? []) counts[a.status] = (counts[a.status] ?? 0) + 1
-  return counts
+function parseDay(value?: string | null): Date | null {
+  if (!value) return null
+  const [y, m, d] = value.slice(0, 10).split("-").map(Number)
+  return y && m && d ? new Date(y, m - 1, d) : null
+}
+function shortMonthLabel(month: string) {
+  const [y, m] = month.split("-").map(Number)
+  return new Date(y, m - 1, 1).toLocaleString("default", { month: "short" })
+}
+function dueLabel(date: Date) {
+  const days = Math.round((date.getTime() - today.getTime()) / DAY_MS)
+  if (days === 0) return "Due today"
+  if (days === 1) return "Due tomorrow"
+  if (days < 7) return `Due ${date.toLocaleDateString("default", { weekday: "short" })}`
+  return `Due ${date.toLocaleDateString("default", { day: "numeric", month: "short" })}`
+}
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
+
+// ── Metrics ────────────────────────────────────────────────────
+const currentMetrics = computed(() => monthlyMetrics.value?.find((m) => m.month === monthKey(now)) ?? null)
+const prevMetrics = computed(() => monthlyMetrics.value?.find((m) => m.month === monthKey(prevMonthDate)) ?? null)
+const availability = computed(() => currentMetrics.value?.availability ?? 100)
+const downtimeHours = computed(() => currentMetrics.value?.downtime_hours ?? 0)
+
+// ── Board ──────────────────────────────────────────────────────
+// Retired/disposed assets aren't on the floor, so they stay off the board.
+const activeAssets = computed(() =>
+  (assets.value ?? []).filter((a) => !["disposed", "retired"].includes(a.status as string)))
+const downAssets = computed(() => activeAssets.value.filter((a) => a.status === "out_of_service"))
+
+const boardGroups = computed<AndonGroup[]>(() => {
+  const names = new Map((locations.value ?? []).map((l) => [l.location_id, l.name]))
+  const groups = new Map<string, AndonGroup>()
+  for (const a of activeAssets.value) {
+    const name = a.location_id != null ? names.get(a.location_id) : undefined
+    const key = name ? String(a.location_id) : "unassigned"
+    if (!groups.has(key)) groups.set(key, { key, name: name ?? "Unassigned", assets: [] })
+    groups.get(key)!.assets.push(a)
+  }
+  for (const g of groups.values()) g.assets.sort((x, y) => x.asset_id.localeCompare(y.asset_id, undefined, { numeric: true }))
+  return [...groups.values()].sort((x, y) =>
+    x.key === "unassigned" ? 1 : y.key === "unassigned" ? -1 : x.name.localeCompare(y.name))
 })
 
-const assetDonutItems = computed(() =>
-  statusOrder
-    .filter((s) => (assetsByStatus.value[s] ?? 0) > 0)
-    .map((s) => ({ status: s, count: assetsByStatus.value[s] ?? 0, color: statusHex[s] }))
-)
-const assetDonutSeries = computed(() => assetDonutItems.value.map((i) => i.count))
-const assetDonutOptions = computed(() => ({
-  chart: { type: "donut", toolbar: { show: false }, fontFamily: "inherit", animations: { enabled: true, speed: 500 }, background: "transparent" },
-  theme: chartTheme.value,
-  colors: assetDonutItems.value.map((i) => i.color),
-  labels: assetDonutItems.value.map((i) => i.status.replace(/_/g, " ")),
-  plotOptions: {
-    pie: {
-      expandOnClick: false,
-      donut: {
-        size: "70%",
-        labels: {
-          show: true,
-          value: { fontSize: "26px", fontWeight: 700, color: chartTextColor.value, offsetY: 4 },
-          total: {
-            show: true,
-            label: "Assets",
-            fontSize: "11px",
-            fontWeight: 500,
-            color: "#94a3b8",
-            formatter: () => String(assets.value?.length ?? 0),
-          },
-        },
-      },
-    },
-  },
-  dataLabels: { enabled: false },
-  stroke: { width: 3, colors: [colorMode.value === "dark" ? "#0f172a" : "#ffffff"] },
-  legend: { show: false },
-  tooltip: { y: { formatter: (v: number) => `${v} asset${v !== 1 ? "s" : ""}` } },
-}))
-
-const assetsDown = computed(() =>
-  (assets.value ?? []).filter((a) => a.status === "out_of_service" || a.status === "maintenance").length
-)
-
-const currentMonthMetrics = computed(() => {
-  const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
-  return monthlyMetrics.value?.find((m) => m.month === key) ?? null
+// ── Headline ───────────────────────────────────────────────────
+const headline = computed(() => {
+  const n = downAssets.value.length
+  const first = n === 0
+    ? "Every asset is running."
+    : `${n} ${plural(n, "asset is", "assets are")} down.`
+  // This month is still running, so compare month-to-date with last month's full total.
+  const cur = downtimeHours.value
+  const prev = prevMetrics.value?.downtime_hours ?? 0
+  let second: string
+  if (!prev) second = cur ? `${cur.toFixed(1)} h of unplanned downtime so far this month.` : "No unplanned downtime so far this month."
+  else if (cur / prev >= 1.5) second = `Unplanned downtime is already ${(cur / prev).toFixed(1)}× ${prevMonthLabel}'s.`
+  else if (cur >= prev) second = `Unplanned downtime has already passed ${prevMonthLabel}'s total.`
+  else second = `Unplanned downtime is at ${Math.round((cur / prev) * 100)}% of ${prevMonthLabel}'s total so far.`
+  return { first, second }
 })
 
-// Availability for the current month from backend metrics
-const availability = computed(() => currentMonthMetrics.value?.availability ?? 100)
-
-// ── Work order stats ───────────────────────────────────────────
+// ── Attention queue ────────────────────────────────────────────
 const openWorkOrders = computed(() =>
   (workOrders.value ?? []).filter((w) => !["completed", "closed", "cancelled"].includes(w.status))
 )
+const priorityRank: Record<string, number> = { High: 0, Medium: 1, Low: 2 }
 
-const workOrdersByStatus = computed(() => {
-  const counts: Record<string, number> = {}
-  for (const w of openWorkOrders.value) counts[w.status] = (counts[w.status] ?? 0) + 1
-  return counts
+function downSince(assetId: string): Date | null {
+  const open = (downtimes.value ?? [])
+    .filter((d) => d.asset_id === assetId && !d.end_date && d.start_date)
+    .map((d) => new Date(`${d.start_date!.slice(0, 10)}T${(d.start_time ?? "00:00").slice(0, 5)}`))
+    .filter((d) => !Number.isNaN(d.getTime()))
+    .sort((a, b) => b.getTime() - a.getTime())
+  return open[0] ?? null
+}
+
+function formatDuration(since: Date) {
+  const hours = (now.getTime() - since.getTime()) / 3_600_000
+  return hours < 48 ? `Down ${Math.max(1, Math.round(hours))} h` : `Down ${Math.round(hours / 24)} days`
+}
+
+const attentionQueue = computed<AttentionItem[]>(() => {
+  const items: (AttentionItem & { rank: number })[] = []
+  const usedWos = new Set<number>()
+
+  for (const a of downAssets.value) {
+    const wo = openWorkOrders.value
+      .filter((w) => w.asset_id === a.asset_id)
+      .sort((x, y) => (priorityRank[x.priority] ?? 3) - (priorityRank[y.priority] ?? 3))[0]
+    if (wo?.work_order_id) usedWos.add(wo.work_order_id)
+    const since = downSince(a.asset_id)
+    items.push({
+      key: `down-${a.asset_id}`,
+      severity: "down",
+      assetId: a.asset_id,
+      text: wo ? `${wo.description || wo.typ}, WO ${wo.work_order_id}` : "Out of service, no open work order",
+      when: since ? formatDuration(since) : "Down",
+      workOrderId: wo?.work_order_id,
+      rank: -(since ? now.getTime() - since.getTime() : 0),
+    })
+  }
+
+  for (const pm of assetPMs.value ?? []) {
+    const due = parseDay(pm.next_service)
+    if (!pm.active || !due) continue
+    const days = Math.round((due.getTime() - today.getTime()) / DAY_MS)
+    if (days < 0) {
+      items.push({
+        key: `pm-${pm.id}`, severity: "late", assetId: pm.asset_id,
+        text: `${pm.pm_plan_id ?? "Preventive maintenance"} overdue`,
+        when: `${-days} ${plural(-days, "day", "days")} late`,
+        rank: 1e12 + days,
+      })
+    } else if (days <= 30) {
+      items.push({
+        key: `pm-${pm.id}`, severity: "soon", assetId: pm.asset_id,
+        text: pm.pm_plan_id ?? "Preventive maintenance",
+        when: dueLabel(due),
+        rank: 3e12 + days,
+      })
+    }
+  }
+
+  for (const w of openWorkOrders.value) {
+    if (w.priority !== "High" || !w.work_order_id || usedWos.has(w.work_order_id)) continue
+    const opened = parseDay(w.issue_date)
+    const age = opened ? Math.round((today.getTime() - opened.getTime()) / DAY_MS) : null
+    items.push({
+      key: `wo-${w.work_order_id}`, severity: "urgent", assetId: w.asset_id,
+      text: `${w.description || w.typ}, WO ${w.work_order_id}`,
+      when: age == null ? "High priority" : age === 0 ? "Opened today" : `Open ${age} ${plural(age, "day", "days")}`,
+      workOrderId: w.work_order_id,
+      rank: 2e12 - (age ?? 0),
+    })
+  }
+
+  const aliases = new Map((assets.value ?? []).map((a) => [a.asset_id, a.alias]))
+  return items
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ rank: _rank, ...item }) => ({ ...item, assetLabel: (item.assetId && aliases.get(item.assetId)) || item.assetId }))
 })
 
+// ── Reliability chart (MTTR + MTBF) ────────────────────────────
+const ink = computed(() => (isDark.value ? "#E4E8E2" : "#1E2A2F"))
+const ink2 = computed(() => (isDark.value ? "#9AA6A0" : "#56646A"))
+const rule = computed(() => (isDark.value ? "#313B3F" : "#C9CFC6"))
+const plan = computed(() => (isDark.value ? "#7393C7" : "#3B5B8E"))
+const attn = computed(() => (isDark.value ? "#E5AB35" : "#D99A1E"))
 
-const reactivityGaugeSeries = computed(() => [reactivity.value?.unplanned_pct ?? 0])
-const reactivityGaugeOptions = computed(() => ({
-  chart: { type: "radialBar", toolbar: { show: false }, fontFamily: "inherit", sparkline: { enabled: true }, background: "transparent" },
-  theme: chartTheme.value,
-  plotOptions: {
-    radialBar: {
-      startAngle: -135,
-      endAngle: 135,
-      hollow: { size: "60%" },
-      track: { background: colorMode.value === "dark" ? "#1e293b" : "#f1f5f9", strokeWidth: "100%", margin: 0 },
-      dataLabels: {
-        name: { show: true, fontSize: "10px", fontWeight: 500, color: "#94a3b8", offsetY: 18 },
-        value: { show: true, fontSize: "20px", fontWeight: 700, color: chartTextColor.value, offsetY: -8,
-          formatter: (v: number) => `${Math.round(v)}%` },
-      },
-    },
+const mttrValues = computed(() => (monthlyMetrics.value ?? []).map((m) => m.mttr))
+const reliabilityTitle = computed(() => {
+  // Latest month against the average of the three before it.
+  const vals = mttrValues.value.filter((v): v is number => v != null)
+  if (vals.length < 2) return "Repair time"
+  const last = vals[vals.length - 1]
+  const before = vals.slice(-4, -1)
+  const avg = before.reduce((s, v) => s + v, 0) / before.length
+  const change = (last - avg) / (avg || 1)
+  if (change <= -0.1) return "Repair time is falling"
+  if (change >= 0.1) return "Repair time is rising"
+  return "Repair time is holding steady"
+})
+
+const reliabilitySeries = computed(() => [
+  { name: "MTTR", data: mttrValues.value },
+  { name: "MTBF", data: (monthlyMetrics.value ?? []).map((m) => m.mtbf) },
+])
+
+const axisLabels = computed(() => ({ style: { fontSize: "11px", colors: ink2.value } }))
+
+const reliabilityOptions = computed(() => ({
+  chart: { type: "line", toolbar: { show: false }, zoom: { enabled: false }, fontFamily: "inherit", background: "transparent", animations: { enabled: false } },
+  theme: { mode: isDark.value ? "dark" : "light" },
+  colors: [ink.value, plan.value],
+  stroke: { width: 2, curve: "straight", dashArray: [0, 5] },
+  markers: { size: 0, hover: { size: 4 } },
+  xaxis: {
+    categories: (monthlyMetrics.value ?? []).map((m) => shortMonthLabel(m.month)),
+    labels: axisLabels.value, axisBorder: { color: rule.value }, axisTicks: { show: false },
   },
-  fill: {
-    type: "gradient",
-    gradient: { shade: "light", type: "horizontal", gradientToColors: ["#ef4444"], stops: [0, 100] },
-  },
-  colors: ["#22c55e"],
-  labels: ["Unplanned"],
-  stroke: { lineCap: "round" },
+  yaxis: [
+    { title: { text: "MTTR (h)", style: { fontSize: "11px", fontWeight: 400, color: ink2.value } }, min: 0, labels: { ...axisLabels.value, formatter: (v: number) => v.toFixed(0) } },
+    { opposite: true, title: { text: "MTBF (h)", style: { fontSize: "11px", fontWeight: 400, color: ink2.value } }, min: 0, labels: { ...axisLabels.value, formatter: (v: number) => v.toFixed(0) } },
+  ],
+  grid: { borderColor: rule.value, strokeDashArray: 0, yaxis: { lines: { show: false } }, padding: { left: 0, right: 0 } },
+  legend: { position: "top", horizontalAlign: "left", fontSize: "12px", labels: { colors: ink2.value }, markers: { size: 5, shape: "line" } },
+  dataLabels: { enabled: false },
+  tooltip: { shared: true, y: { formatter: (v: number | null) => (v == null ? "—" : `${v.toFixed(1)} h`) } },
 }))
 
-const trendMonthLabels = computed(() =>
-  (reactivityTrend.value ?? []).map(({ month }) => {
-    const [y, m] = month.split("-").map(Number)
-    return new Date(y, m - 1, 1).toLocaleString("default", { month: "short", year: "2-digit" })
-  })
-)
+// ── Reactivity (planned vs unplanned share) ────────────────────
+const latestReactivity = computed(() => {
+  const months = (reactivityTrend.value ?? []).filter((m) => m.total > 0)
+  return months[months.length - 1] ?? null
+})
+const reactivityTitle = computed(() =>
+  latestReactivity.value
+    ? `${latestReactivity.value.unplanned} of ${latestReactivity.value.total} work orders in ${shortMonthLabel(latestReactivity.value.month)} were unplanned`
+    : "Planned and unplanned work")
 
-const trendSeries = computed(() => [
-  { name: "Planned",   data: (reactivityTrend.value ?? []).map((m) => m.planned) },
+const reactivitySeries = computed(() => [
+  { name: "Planned", data: (reactivityTrend.value ?? []).map((m) => m.planned) },
   { name: "Unplanned", data: (reactivityTrend.value ?? []).map((m) => m.unplanned) },
 ])
 
-const trendChartOptions = computed(() => ({
-  chart: { type: "bar", stacked: true, toolbar: { show: false }, fontFamily: "inherit", animations: { enabled: true, speed: 400 }, background: "transparent" },
-  theme: chartTheme.value,
-  plotOptions: { bar: { columnWidth: "50%", borderRadius: 3 } },
-  colors: ["#3b82f6", "#fbbf24"],
+const reactivityOptions = computed(() => ({
+  chart: { type: "bar", stacked: true, stackType: "100%", toolbar: { show: false }, fontFamily: "inherit", background: "transparent", animations: { enabled: false } },
+  theme: { mode: isDark.value ? "dark" : "light" },
+  plotOptions: { bar: { horizontal: true, barHeight: "55%", borderRadius: 0 } },
+  colors: [plan.value, attn.value],
+  stroke: { width: 1, colors: [isDark.value ? "#1D2427" : "#F6F7F3"] },
   xaxis: {
-    categories: trendMonthLabels.value,
-    labels: { style: { fontSize: "11px", colors: "#94a3b8" } },
-    axisBorder: { show: false },
-    axisTicks: { show: false },
+    categories: (reactivityTrend.value ?? []).map((m) => shortMonthLabel(m.month)),
+    labels: { ...axisLabels.value, formatter: (v: string) => `${v}%` }, axisBorder: { show: false }, axisTicks: { show: false },
   },
-  yaxis: {
-    labels: { style: { fontSize: "11px", colors: "#94a3b8" }, formatter: (v: number) => String(Math.round(v)) },
-    min: 0,
-  },
-  grid: { borderColor: colorMode.value === "dark" ? "#1e293b" : "#f1f5f9", strokeDashArray: 4, padding: { left: 4, right: 4 } },
+  yaxis: { labels: axisLabels.value },
+  grid: { show: false, padding: { left: 0, right: 8 } },
+  legend: { position: "top", horizontalAlign: "left", fontSize: "12px", labels: { colors: ink2.value }, markers: { size: 5, shape: "square" } },
   dataLabels: { enabled: false },
-  legend: { show: false },
-  tooltip: {
-    shared: true,
-    y: { formatter: (v: number) => String(Math.round(v)) },
-  },
+  tooltip: { y: { formatter: (v: number) => `${Math.round(v)} work ${plural(Math.round(v), "order", "orders")}` } },
 }))
 
-const now = new Date()
-const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-const prevMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, "0")}`
-const prevMonthLabel = prevMonthDate.toLocaleString("default", { month: "long" })
-
-const currentMonthDowntimeHours = computed(() => currentMonthMetrics.value?.downtime_hours ?? 0)
-const prevMonthDowntimeHours = computed(() => monthlyMetrics.value?.find((m) => m.month === prevMonthKey)?.downtime_hours ?? 0)
-
-// ── PMs due ────────────────────────────────────────────────────
-const pmsDueSoon = computed(() => {
-  const today = new Date()
-  const in30Days = new Date(today)
-  in30Days.setDate(today.getDate() + 30)
-  return (assetPMs.value ?? []).filter((pm) => {
-    if (!pm.next_service) return false
-    const next = new Date(pm.next_service)
-    return next <= in30Days && pm.active
-  })
-})
-
-// ── KPI cards ──────────────────────────────────────────────────
-const kpiCards = computed(() => [
-  { label: "Total Assets",       value: assets.value?.length ?? 0,         suffix: "",   icon: "i-heroicons-cube",     color: "text-blue-500",   bg: "bg-blue-50 dark:bg-blue-500/10" },
-  { label: "Assets Down",        value: assetsDown.value,                   suffix: "",   icon: "i-heroicons-x-circle",               color: "text-red-500",    bg: "bg-red-50 dark:bg-red-500/10" },
-  { label: "Availability (MTD)", value: availability.value,                 suffix: "%",  icon: "i-heroicons-check-circle",           color: "text-green-500",  bg: "bg-green-50 dark:bg-green-500/10" },
-  { label: "Open Work Orders",   value: openWorkOrders.value.length,        suffix: "",   icon: "i-heroicons-clipboard-document-list", color: "text-amber-500", bg: "bg-amber-50 dark:bg-amber-500/10" },
-  { label: "Unplanned Downtime (this month)", value: currentMonthDowntimeHours.value.toFixed(1), suffix: "h", icon: "i-heroicons-exclamation-triangle", color: "text-orange-500", bg: "bg-orange-50 dark:bg-orange-500/10", caption: `${prevMonthLabel}: ${prevMonthDowntimeHours.value.toFixed(1)}h` },
-  { label: "PMs Due (30 days)",  value: pmsDueSoon.value.length,            suffix: "",   icon: "i-heroicons-calendar-days",          color: "text-purple-500", bg: "bg-purple-50 dark:bg-purple-500/10" },
-])
-
-// ── MTTR / MTBF trend (last 6 months) ─────────────────────────
-const monthLabels = computed(() =>
-  (monthlyMetrics.value ?? []).map(({ month }) => {
-    const [y, m] = month.split("-").map(Number)
-    return new Date(y, m - 1, 1).toLocaleString("default", { month: "short", year: "2-digit" })
-  })
-)
-
-const mttrSeries = computed(() => [{
-  name: "MTTR",
-  data: (monthlyMetrics.value ?? []).map((m) => m.mttr),
-}])
-
-const mtbfSeries = computed(() => [{
-  name: "MTBF",
-  data: (monthlyMetrics.value ?? []).map((m) => m.mtbf),
-}])
-
-function areaChartOptions(color: string, unit: string, labels: string[]) {
-  return {
-    chart: {
-      type: "area",
-      height: 170,
-      toolbar: { show: false },
-      zoom: { enabled: false },
-      fontFamily: "inherit",
-      animations: { enabled: true, speed: 400 },
-      background: "transparent",
-    },
-    theme: chartTheme.value,
-    stroke: { curve: "smooth", width: 2 },
-    connectNulls: false,
-    fill: {
-      type: "gradient",
-      gradient: { shadeIntensity: 1, opacityFrom: 0.25, opacityTo: 0.02, stops: [0, 95, 100] },
-    },
-    xaxis: {
-      categories: labels,
-      labels: { style: { fontSize: "11px", colors: "#94a3b8" } },
-      axisBorder: { show: false },
-      axisTicks: { show: false },
-    },
-    yaxis: {
-      labels: {
-        style: { fontSize: "11px", colors: "#94a3b8" },
-        formatter: (v: number) => v.toFixed(1) + unit,
-      },
-      min: 0,
-    },
-    grid: { borderColor: colorMode.value === "dark" ? "#1e293b" : "#f1f5f9", strokeDashArray: 4, padding: { left: 4, right: 4 } },
-    colors: [color],
-    dataLabels: { enabled: false },
-    markers: { size: 3, strokeWidth: 0 },
-    tooltip: { y: { formatter: (v: number) => v.toFixed(1) + " hrs" } },
-  }
-}
-
-const mttrOptions = computed(() => areaChartOptions("#3b82f6", "h", monthLabels.value))
-const mtbfOptions = computed(() => areaChartOptions("#8b5cf6", "h", monthLabels.value))
-
-// ── Recent work orders table ───────────────────────────────────
-const recentWorkOrders = computed(() =>
-  [...(workOrders.value ?? [])]
-    .filter((w) => !["completed", "closed"].includes(w.status))
-    .slice(0, 8)
-)
-
-const woColumns = [
-  { accessorKey: "work_order_id", header: "WO #" },
-  { accessorKey: "asset_id", header: "Asset" },
-  { accessorKey: "priority", header: "Priority" },
-  { accessorKey: "typ", header: "Type" },
-  { accessorKey: "status", header: "Status" },
-  { id: "actions", header: "" },
-]
-
+// ── Work order modal ───────────────────────────────────────────
 const selectedWoId = ref<number | null>(null)
 const showWoModal = ref(false)
-
 function openWorkOrder(id: number) {
   selectedWoId.value = id
   showWoModal.value = true
 }
+
+// ── Asset modal (from board tiles and queue rows) ──────────────
+const selectedAssetId = ref<string | null>(null)
+const showAssetModal = ref(false)
+function openAsset(id: string) {
+  selectedAssetId.value = id
+  showAssetModal.value = true
+}
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="mx-auto w-full max-w-6xl space-y-6 text-ink">
 
-    <!-- KPI Cards -->
-    <div class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
-      <div
-        v-for="card in kpiCards"
-        :key="card.label"
-        class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700"
-      >
-        <div class="flex items-start justify-between">
-          <div class="min-w-0 flex-1">
-            <p class="text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">{{ card.label }}</p>
-            <p class="mt-2 text-3xl font-bold text-slate-900 dark:text-slate-100">
-              {{ card.value }}<span v-if="card.suffix" class="text-lg font-semibold text-slate-400 dark:text-slate-500">{{ card.suffix }}</span>
-            </p>
-          </div>
-          <div :class="['rounded-lg p-2.5', card.bg]">
-            <UIcon :name="card.icon" class="h-5 w-5 shrink-0" :class="card.color" />
-          </div>
-        </div>
-        <p v-if="card.caption" class="mt-2 text-xs text-slate-400 dark:text-slate-500">{{ card.caption }}</p>
-      </div>
+    <!-- Status headline: what's wrong, then the number to act on -->
+    <header class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between lg:gap-8">
+      <h1 class="max-w-2xl font-display text-[1.75rem] font-semibold leading-tight">
+        {{ headline.first }}
+        <span class="block text-xl font-medium text-ink-2">{{ headline.second }}</span>
+      </h1>
+      <dl class="shrink-0 lg:text-right">
+        <dt class="sr-only">Unplanned downtime this month</dt>
+        <dd class="font-display text-4xl font-semibold leading-none">
+          {{ downtimeHours.toFixed(1) }}<span class="text-xl text-ink-2"> h downtime</span>
+        </dd>
+        <dd class="mt-1 text-xs text-ink-2">
+          <template v-if="prevMetrics">{{ prevMetrics.downtime_hours.toFixed(1) }} h in {{ prevMonthLabel }}, </template>{{ availability.toFixed(1) }}% availability this month
+        </dd>
+      </dl>
+    </header>
+
+    <!-- What needs me, and where it is -->
+    <div class="grid grid-cols-1 gap-x-8 gap-y-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+      <AttentionQueue :items="attentionQueue" :limit="8" @open-work-order="openWorkOrder" @open-asset="openAsset" />
+      <AndonBoard :groups="boardGroups" @open-asset="openAsset" />
     </div>
 
-    <!-- MTTR / MTBF Trend Charts -->
-    <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
-      <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-        <div class="mb-1 flex items-center justify-between">
-          <div>
-            <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">MTTR — Mean Time to Repair</h2>
-            <p class="text-xs text-slate-400 dark:text-slate-500">Average downtime hours per failure event</p>
-            <p class="mt-0.5 text-xs font-medium text-green-600">Lower is better</p>
-          </div>
-          <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 dark:bg-blue-500/10">
-            <UIcon name="i-heroicons-wrench" class="h-4 w-4 text-blue-500" />
-          </div>
-        </div>
+    <!-- Are we getting better? -->
+    <div class="grid grid-cols-1 gap-x-8 gap-y-8 border-t border-rule pt-6 md:grid-cols-2">
+      <section aria-labelledby="reliability-heading">
+        <h2 id="reliability-heading" class="font-display text-lg font-semibold">{{ reliabilityTitle }}</h2>
+        <p class="text-xs text-ink-2">Mean time to repair and between failures, last 6 months</p>
         <ClientOnly>
-          <apexchart type="area" height="170" :options="mttrOptions" :series="mttrSeries" />
-          <template #fallback>
-            <div class="flex h-[170px] items-center justify-center text-sm text-slate-400 dark:text-slate-500">Loading chart…</div>
-          </template>
+          <apexchart type="line" height="200" :options="reliabilityOptions" :series="reliabilitySeries" />
+          <template #fallback><div class="h-[200px]" /></template>
         </ClientOnly>
-      </div>
+      </section>
 
-      <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-        <div class="mb-1 flex items-center justify-between">
-          <div>
-            <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">MTBF — Mean Time Between Failures</h2>
-            <p class="text-xs text-slate-400 dark:text-slate-500">Operating hours between failure events</p>
-            <p class="mt-0.5 text-xs font-medium text-green-600">Higher is better</p>
-          </div>
-          <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-50 dark:bg-purple-500/10">
-            <UIcon name="i-heroicons-chart-bar" class="h-4 w-4 text-purple-500" />
-          </div>
-        </div>
+      <section aria-labelledby="reactivity-heading">
+        <h2 id="reactivity-heading" class="font-display text-lg font-semibold">{{ reactivityTitle }}</h2>
+        <p class="text-xs text-ink-2">Share of planned and unplanned work orders per month</p>
         <ClientOnly>
-          <apexchart type="area" height="170" :options="mtbfOptions" :series="mtbfSeries" />
-          <template #fallback>
-            <div class="flex h-[170px] items-center justify-center text-sm text-slate-400 dark:text-slate-500">Loading chart…</div>
-          </template>
+          <apexchart type="bar" height="200" :options="reactivityOptions" :series="reactivitySeries" />
+          <template #fallback><div class="h-[200px]" /></template>
         </ClientOnly>
-      </div>
+      </section>
     </div>
 
-    <!-- Assets by Status / Open Work Orders -->
-    <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
-      <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-        <h2 class="mb-4 text-sm font-semibold text-slate-700 dark:text-slate-300">Assets by Status</h2>
-        <div class="flex items-center gap-6">
-          <!-- Donut -->
-          <div class="shrink-0 w-[180px]">
-            <ClientOnly>
-              <apexchart type="donut" height="180" :options="assetDonutOptions" :series="assetDonutSeries" />
-              <template #fallback>
-                <div class="flex h-[180px] items-center justify-center text-sm text-slate-400 dark:text-slate-500">Loading…</div>
-              </template>
-            </ClientOnly>
-          </div>
-          <!-- Legend -->
-          <div class="flex-1 space-y-3">
-            <div v-for="item in assetDonutItems" :key="item.status" class="flex items-center gap-3">
-              <span class="h-2.5 w-2.5 shrink-0 rounded-full" :style="{ background: item.color }" />
-              <span class="flex-1 text-sm capitalize text-slate-600 dark:text-slate-300">{{ item.status.replace(/_/g, " ") }}</span>
-              <span class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ Math.round((item.count / (assets?.length ?? 1)) * 100) }}%</span>
-              <span class="w-6 text-right text-xs text-slate-400 dark:text-slate-500">{{ item.count }}</span>
-            </div>
-            <p v-if="!assets?.length" class="text-sm text-slate-400 dark:text-slate-500">No assets found.</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-        <div class="mb-1 flex items-center justify-between">
-          <div>
-            <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">Reactivity Trend</h2>
-            <p class="text-xs text-slate-400 dark:text-slate-500">Planned vs unplanned work orders — last 6 months</p>
-          </div>
-          <div class="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-            <span class="flex items-center gap-1.5"><span class="inline-block h-2 w-2 rounded-full bg-blue-500" />Planned</span>
-            <span class="flex items-center gap-1.5"><span class="inline-block h-2 w-2 rounded-full bg-amber-400" />Unplanned</span>
-          </div>
-        </div>
-
-        <ClientOnly>
-          <apexchart type="bar" height="170" :options="trendChartOptions" :series="trendSeries" />
-          <template #fallback>
-            <div class="flex h-[170px] items-center justify-center text-sm text-slate-400 dark:text-slate-500">Loading chart…</div>
-          </template>
-        </ClientOnly>
-
-        <!-- All-time gauge -->
-        <div v-if="reactivity?.total" class="mt-2 border-t border-slate-100 dark:border-slate-800 pt-3">
-          <p class="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">All time</p>
-          <div class="flex items-center gap-4">
-            <div class="w-[120px] shrink-0">
-              <ClientOnly>
-                <apexchart type="radialBar" height="120" :options="reactivityGaugeOptions" :series="reactivityGaugeSeries" />
-              </ClientOnly>
-            </div>
-            <div class="flex-1 grid grid-cols-3 gap-2">
-              <div class="rounded-lg bg-slate-50 dark:bg-slate-800 px-3 py-2 text-center">
-                <p class="text-lg font-bold text-slate-900 dark:text-slate-100">{{ reactivity.total }}</p>
-                <p class="text-[10px] uppercase tracking-wide text-slate-400 dark:text-slate-500">Total</p>
-              </div>
-              <div class="rounded-lg bg-blue-50 dark:bg-blue-500/10 px-3 py-2 text-center">
-                <p class="text-lg font-bold text-blue-700 dark:text-blue-400">{{ reactivity.planned }}</p>
-                <p class="text-[10px] uppercase tracking-wide text-blue-400 dark:text-blue-300">Planned</p>
-              </div>
-              <div class="rounded-lg bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-center">
-                <p class="text-lg font-bold text-amber-700 dark:text-amber-400">{{ reactivity.unplanned }}</p>
-                <p class="text-[10px] uppercase tracking-wide text-amber-400 dark:text-amber-300">Unplanned</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Recent Open Work Orders -->
-    <div class="rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-      <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-        <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">Open Work Orders</h2>
-        <UButton to="/work-orders" variant="ghost" size="sm" trailing-icon="i-heroicons-arrow-right" color="neutral">View all</UButton>
-      </div>
-      <UTable :data="recentWorkOrders" :columns="woColumns">
-        <template #status-cell="{ row: { original: row } }">
-          <UBadge :color="woStatusColors[row.status] ?? 'neutral'" variant="soft">{{ row.status.replace(/_/g, " ") }}</UBadge>
-        </template>
-        <template #priority-cell="{ row: { original: row } }">
-          <UBadge :color="row.priority === 'High' ? 'error' : row.priority === 'Medium' ? 'warning' : 'neutral'" variant="soft">{{ row.priority }}</UBadge>
-        </template>
-        <template #actions-cell="{ row: { original: row } }">
-          <UButton variant="ghost" size="xs" icon="i-heroicons-eye" @click="openWorkOrder(row.work_order_id)" />
-        </template>
-      </UTable>
-
-      <WorkOrderModal v-model:open="showWoModal" :work-order-id="selectedWoId" />
-    </div>
-
-    <!-- PMs Due Soon -->
-    <div v-if="pmsDueSoon.length" class="rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-      <div class="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-        <UIcon name="i-heroicons-clock" class="h-4 w-4 text-amber-500" />
-        <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">Preventative Maintenance Due (Next 30 Days)</h2>
-      </div>
-      <UTable
-        :data="pmsDueSoon"
-        :columns="[
-          { accessorKey: 'asset_id', header: 'Asset' },
-          { accessorKey: 'pm_plan_id', header: 'PM Plan' },
-          { accessorKey: 'last_service', header: 'Last Service' },
-          { accessorKey: 'next_service', header: 'Due Date' },
-        ]"
-      />
-    </div>
-
+    <WorkOrderModal v-model:open="showWoModal" :work-order-id="selectedWoId" @saved="refreshNuxtData('work-orders')" />
+    <AssetModal v-model:open="showAssetModal" :asset-id="selectedAssetId" @saved="refreshAssets()" @deleted="refreshAssets()" />
   </div>
 </template>

@@ -1,10 +1,83 @@
+@import url('https://fonts.googleapis.com/css2?family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=Barlow+Semi+Condensed:wght@500;600&display=swap');
+
 @import "tailwindcss";
 @import "@nuxt/ui";
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap');
+/* Plant palette: colour only ever encodes status. */
+:root {
+  --mm-ground: #E6E9E3;
+  --mm-panel: #F6F7F3;
+  --mm-ink: #1E2A2F;
+  --mm-ink-2: #56646A;
+  --mm-rule: #C9CFC6;
+  --mm-run: #2F7D5B;
+  --mm-attn: #D99A1E;
+  --mm-attn-ink: #8A5E00;
+  --mm-down: #C2372B;
+  --mm-plan: #3B5B8E;
+}
+
+.dark {
+  --mm-ground: #151B1D;
+  --mm-panel: #1D2427;
+  --mm-ink: #E4E8E2;
+  --mm-ink-2: #9AA6A0;
+  --mm-rule: #313B3F;
+  --mm-run: #3E9A72;
+  --mm-attn: #E5AB35;
+  --mm-attn-ink: #E5AB35;
+  --mm-down: #DE4B3E;
+  --mm-plan: #7393C7;
+}
+
+@theme inline {
+  --font-sans: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Barlow Semi Condensed', 'Barlow', ui-sans-serif, sans-serif;
+
+  --color-ground: var(--mm-ground);
+  --color-panel: var(--mm-panel);
+  --color-ink: var(--mm-ink);
+  --color-ink-2: var(--mm-ink-2);
+  --color-rule: var(--mm-rule);
+  --color-run: var(--mm-run);
+  --color-attn: var(--mm-attn);
+  --color-attn-ink: var(--mm-attn-ink);
+  --color-down: var(--mm-down);
+  --color-plan: var(--mm-plan);
+}
+
+/* Palettes Nuxt UI uses for primary (steel blue) and neutral (machine enamel).
+   `static` makes Tailwind emit every shade: Nuxt UI only references them via
+   --ui-color-primary-* variables, which Tailwind's usage scan can't see. */
+@theme static {
+  --color-steel-50: #F1F4F9;
+  --color-steel-100: #DFE6F1;
+  --color-steel-200: #C3D0E4;
+  --color-steel-300: #9AB0D0;
+  --color-steel-400: #6E8BB8;
+  --color-steel-500: #4D6DA0;
+  --color-steel-600: #3B5B8E;
+  --color-steel-700: #324B74;
+  --color-steel-800: #2C3F5F;
+  --color-steel-900: #27364F;
+  --color-steel-950: #1A2334;
+
+  --color-enamel-50: #F6F7F3;
+  --color-enamel-100: #ECEEE9;
+  --color-enamel-200: #DADFD8;
+  --color-enamel-300: #C2C9C0;
+  --color-enamel-400: #939D96;
+  --color-enamel-500: #6C7873;
+  --color-enamel-600: #56646A;
+  --color-enamel-700: #434F54;
+  --color-enamel-800: #2D383C;
+  --color-enamel-900: #1E2A2F;
+  --color-enamel-950: #151B1D;
+}
 
 html {
-  font-family: 'Inter', sans-serif;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

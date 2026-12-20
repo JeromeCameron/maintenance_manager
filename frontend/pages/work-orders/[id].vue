@@ -1,3 +1,4 @@
 <script setup lang="ts">
-await navigateTo("/work-orders", { replace: true })
+const route = useRoute()
+await navigateTo(`/work-orders?open=${route.params.id}`, { replace: true })
 </script>

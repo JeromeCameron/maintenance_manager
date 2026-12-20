@@ -119,6 +119,28 @@ const navGroups = [
   },
 ]
 
+// ── Mobile nav ─────────────────────────────────────────────────
+// Below lg the sidebar is an off-canvas drawer opened from the top bar.
+const mobileNavOpen = ref(false)
+const isDesktop = ref(true)
+let desktopQuery: MediaQueryList | undefined
+const syncDesktop = () => {
+  isDesktop.value = desktopQuery?.matches ?? true
+  if (isDesktop.value) mobileNavOpen.value = false
+}
+const onKeydown = (e: KeyboardEvent) => { if (e.key === "Escape") mobileNavOpen.value = false }
+onMounted(() => {
+  desktopQuery = window.matchMedia("(min-width: 1024px)")
+  syncDesktop()
+  desktopQuery.addEventListener("change", syncDesktop)
+  window.addEventListener("keydown", onKeydown)
+})
+onUnmounted(() => {
+  desktopQuery?.removeEventListener("change", syncDesktop)
+  window.removeEventListener("keydown", onKeydown)
+})
+watch(() => route.fullPath, () => { mobileNavOpen.value = false })
+
 const isActive = (to: string) =>
   to === "/" ? route.path === "/" : route.path.startsWith(to)
 
@@ -141,8 +163,8 @@ const pageMap: Record<string, { title: string; caption: string }> = {
 
 const pageInfo = computed(() => {
   if (route.path === "/") return {
-    title: `Welcome back, ${user.value?.firstname ?? "there"}.`,
-    caption: "Here's a quick snapshot of what's happening.",
+    title: "Dashboard",
+    caption: new Date().toLocaleDateString("default", { weekday: "long", day: "numeric", month: "long" }),
   }
   const key = "/" + route.path.split("/")[1]
   return pageMap[key] ?? { title: key.replace("/", "").replace(/-/g, " "), caption: "" }
@@ -150,26 +172,46 @@ const pageInfo = computed(() => {
 </script>
 
 <template>
-  <div class="flex h-screen overflow-hidden bg-white dark:bg-slate-950">
+  <div class="flex h-screen overflow-hidden bg-ground">
 
-    <!-- Sidebar -->
-    <aside class="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+    <!-- Mobile nav backdrop -->
+    <Transition enter-from-class="opacity-0" enter-active-class="transition-opacity duration-200" leave-to-class="opacity-0" leave-active-class="transition-opacity duration-200">
+      <div v-if="mobileNavOpen" class="fixed inset-0 z-30 bg-black/40 lg:hidden" aria-hidden="true" @click="mobileNavOpen = false" />
+    </Transition>
+
+    <!-- Sidebar: static from lg, off-canvas drawer below -->
+    <aside
+      id="app-sidebar"
+      class="fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-rule bg-panel transition-transform duration-200 motion-reduce:transition-none lg:static lg:w-60 lg:translate-x-0"
+      :class="mobileNavOpen ? 'translate-x-0' : '-translate-x-full'"
+      :inert="!isDesktop && !mobileNavOpen"
+      aria-label="Main navigation"
+    >
 
       <!-- Brand -->
-      <div class="flex h-16 shrink-0 items-center gap-3 border-b border-slate-200 px-4 dark:border-slate-800">
-        <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600">
+      <div class="flex h-16 shrink-0 items-center gap-3 border-b border-rule px-4">
+        <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] bg-run">
           <UIcon name="i-heroicons-cog-6-tooth" class="h-4 w-4 text-white" />
         </div>
-        <div class="leading-tight">
-          <p class="text-sm font-bold text-slate-900 dark:text-white">Maintenance</p>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400">Manager</p>
+        <div class="flex-1 leading-tight">
+          <p class="font-display text-base font-semibold text-ink">Maintenance</p>
+          <p class="text-xs text-ink-2">Manager</p>
         </div>
+        <UButton
+          class="lg:hidden"
+          variant="ghost"
+          color="neutral"
+          size="sm"
+          icon="i-heroicons-x-mark"
+          aria-label="Close menu"
+          @click="mobileNavOpen = false"
+        />
       </div>
 
       <!-- Nav groups -->
       <nav class="flex-1 overflow-y-auto space-y-3 px-3 py-3 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 dark:[&::-webkit-scrollbar-thumb]:bg-slate-700 [&::-webkit-scrollbar-track]:bg-transparent">
         <div v-for="group in navGroups" :key="group.label">
-          <p class="mb-1 px-3 text-[10px] font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+          <p class="mb-1 px-3 text-xs font-medium text-ink-2">
             {{ group.label }}
           </p>
           <div class="space-y-0.5">
@@ -179,13 +221,13 @@ const pageInfo = computed(() => {
               :to="item.to"
               class="group flex items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150"
               :class="isActive(item.to)
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'"
+                ? 'bg-ink text-panel'
+                : 'text-ink-2 hover:bg-ground hover:text-ink'"
             >
               <UIcon
                 :name="item.icon"
                 class="h-4 w-4 shrink-0"
-                :class="isActive(item.to) ? 'text-blue-100' : 'text-slate-400 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-300'"
+                :class="isActive(item.to) ? 'text-panel' : 'text-ink-2 group-hover:text-ink'"
               />
               {{ item.label }}
             </NuxtLink>
@@ -194,16 +236,16 @@ const pageInfo = computed(() => {
       </nav>
 
       <!-- User / logout -->
-      <div class="shrink-0 border-t border-slate-200 px-3 py-3 dark:border-slate-800">
+      <div class="shrink-0 border-t border-rule px-3 py-3">
         <div class="flex items-center gap-3 rounded-lg px-3 py-2">
-          <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600">
+          <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-plan">
             <span class="text-[10px] font-bold text-white">
               {{ user ? user.firstname[0] + user.lastname[0] : "?" }}
             </span>
           </div>
           <div class="min-w-0 flex-1">
-            <p class="truncate text-xs font-medium text-slate-700 dark:text-slate-200">{{ user?.firstname }} {{ user?.lastname }}</p>
-            <p class="text-[11px] capitalize text-slate-500">{{ user?.role }}</p>
+            <p class="truncate text-xs font-medium text-ink">{{ user?.firstname }} {{ user?.lastname }}</p>
+            <p class="text-[11px] capitalize text-ink-2">{{ user?.role }}</p>
           </div>
           <UButton
             variant="ghost"
@@ -223,7 +265,7 @@ const pageInfo = computed(() => {
         <div class="w-full rounded-xl bg-white shadow-xl dark:bg-slate-900">
           <!-- Header -->
           <div class="flex items-center gap-4 border-b border-slate-100 px-6 py-5 dark:border-slate-800">
-            <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-600">
+            <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-plan">
               <span class="text-sm font-bold text-white">
                 {{ user ? user.firstname[0] + user.lastname[0] : "?" }}
               </span>
@@ -296,12 +338,22 @@ const pageInfo = computed(() => {
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
 
       <!-- Top bar -->
-      <header class="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6 dark:border-slate-800 dark:bg-slate-900">
-        <div>
-          <p class="text-base font-bold text-slate-900 dark:text-slate-100">{{ pageInfo.title }}</p>
-          <p v-if="pageInfo.caption" class="text-xs text-slate-400 dark:text-slate-500">{{ pageInfo.caption }}</p>
+      <header class="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-rule bg-panel px-3 sm:px-6">
+        <UButton
+          class="lg:hidden"
+          variant="ghost"
+          color="neutral"
+          icon="i-heroicons-bars-3"
+          aria-label="Open menu"
+          aria-controls="app-sidebar"
+          :aria-expanded="mobileNavOpen"
+          @click="mobileNavOpen = true"
+        />
+        <div class="min-w-0 flex-1">
+          <p class="truncate font-display text-lg font-semibold text-ink">{{ pageInfo.title }}</p>
+          <p v-if="pageInfo.caption" class="truncate text-xs text-ink-2">{{ pageInfo.caption }}</p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex shrink-0 items-center gap-1 sm:gap-2">
           <UButton
             variant="ghost"
             size="sm"
@@ -359,7 +411,7 @@ const pageInfo = computed(() => {
             </template>
           </UPopover>
           <button
-            class="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 hover:bg-blue-700 transition-colors cursor-pointer"
+            class="flex h-8 w-8 items-center justify-center rounded-full bg-plan hover:opacity-90 transition-colors cursor-pointer"
             title="View profile"
             @click="openProfile"
           >
@@ -384,7 +436,7 @@ const pageInfo = computed(() => {
       </Transition>
 
       <!-- Page content -->
-      <main class="flex flex-col flex-1 overflow-y-auto bg-slate-50 p-6 dark:bg-slate-950">
+      <main class="flex flex-col flex-1 overflow-y-auto bg-ground p-4 sm:p-6">
         <slot />
       </main>
     </div>
