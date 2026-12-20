@@ -1,3 +1,5 @@
 <script setup lang="ts">
-await navigateTo("/finance", { replace: true })
+const route = useRoute()
+const id = String(route.params.id)
+await navigateTo(id === "new" ? "/finance?new=po" : `/finance?po=${encodeURIComponent(id)}`, { replace: true })
 </script>

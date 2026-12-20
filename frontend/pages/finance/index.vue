@@ -1,723 +1,461 @@
 <script setup lang="ts">
-import type { PurchaseOrder, Invoice, Budget } from "~/types"
+import type { Invoice, PurchaseOrder, WorkOrder } from "~/types"
 
-const { isAdmin } = useAuth()
-const { getPOs, getPO, createPO, updatePO, removePO, getInvoices, getInvoice, createInvoice, updateInvoice, removeInvoice, getBudgets, createBudget, updateBudget, removeBudget, getCostCentres } = useFinance()
+const route = useRoute()
+const router = useRouter()
+const { getPOs, getInvoices, getBudgets, getCostCentres } = useFinance()
 const { getAll: getAssets } = useAssets()
 const { getAll: getSuppliers } = useSuppliers()
 const { getAll: getLocations } = useLocations()
-const { getAll: getWorkOrders } = useWorkOrders()
 
-const [{ data: pos, refresh: refreshPOs }, { data: invoices, refresh: refreshInvoices }, { data: budgets, refresh: refreshBudgets }, { data: assets }, { data: suppliers }, { data: locations }, { data: costCentres }, { data: workOrders }] = await Promise.all([
+const [{ data: pos, refresh: refreshPos }, { data: invoices, refresh: refreshInvoices }, { data: budgets, refresh: refreshBudgets }, { data: costCentres }, { data: assets }, { data: suppliers }, { data: locations }] = await Promise.all([
   useAsyncData("pos", () => getPOs()),
   useAsyncData("invoices", () => getInvoices()),
   useAsyncData("budgets", () => getBudgets()),
-  useAsyncData("assets-select", () => getAssets()),
+  useAsyncData("cost-centres", () => getCostCentres()),
+  useAsyncData("assets", () => getAssets()),
   useAsyncData("suppliers-select", () => getSuppliers()),
   useAsyncData("locations-select", () => getLocations()),
-  useAsyncData("cost-centres", () => getCostCentres()),
-  useAsyncData("finance-work-orders", () => getWorkOrders()),
 ])
 
-const activeTab = ref("pos")
-
-const invoiceStatusColors: Record<string, string> = { processing: "info", submitted: "success", on_hold: "warning" }
-
-const poTypeStyles: Record<string, string> = {
-  corrective:   "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400",
-  predictive:   "bg-purple-50 text-purple-600 dark:bg-purple-500/10 dark:text-purple-400",
-  preventative: "bg-teal-50 text-teal-700 dark:bg-teal-500/10 dark:text-teal-400",
-  consumables:  "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
-  rental:       "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400",
+// ── Lookups ────────────────────────────────────────────────────
+const supplierName = computed(() => new Map((suppliers.value ?? []).map((s) => [s.supplier_id, s.name])))
+const siteName = computed(() => new Map((locations.value ?? []).map((l) => [l.location_id, l.name])))
+const assetById = computed(() => new Map((assets.value ?? []).map((a) => [a.asset_id, a])))
+const poGl = computed(() => new Map((pos.value ?? []).map((p) => [p.po_no, p.cost_centre_id])))
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
+const firstLine = (s?: string) => (s ?? "").split("\n")[0].trim()
+const supplier = (id?: number) => (id != null ? supplierName.value.get(id) : undefined)
+const siteOf = (r: { location_id?: number; asset_id?: string }) => {
+  const loc = r.location_id ?? assetById.value.get(r.asset_id ?? "")?.location_id
+  return loc != null ? siteName.value.get(loc) : undefined
 }
+const today = woToday()
+const ageDays = (iso?: string) => { const d = woParseDay(iso); return d ? woDaysBetween(d, today) : 0 }
 
-const invoiceTypeStyles: Record<string, string> = {
-  parts:             "bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400",
-  parts_and_labour:  "bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-400",
-  labour:            "bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400",
-  consumables:       "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
-  services:          "bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400",
-}
-
-const _MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
-
-function fmtDate(dateStr: string | null | undefined): string {
-  if (!dateStr) return "—"
-  const d = new Date(dateStr)
-  if (isNaN(d.getTime())) return "—"
-  return `${String(d.getUTCDate()).padStart(2,"0")}-${_MONTHS[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(-2)}`
-}
+// ── View and filters (the view is kept in the address: ?view=invoices or ?view=budget) ──
+type View = "pos" | "invoices" | "budget"
+const views: { v: View; l: string }[] = [
+  { v: "pos", l: "Purchase orders" },
+  { v: "invoices", l: "Invoices" },
+  { v: "budget", l: "Budget" },
+]
+const view = ref<View>(views.some((t) => t.v === route.query.view) ? (route.query.view as View) : "pos")
+watch(view, (v) => router.replace({ query: { ...route.query, view: v === "pos" ? undefined : v } }))
+const tabBase = "cursor-pointer border-b-2 px-0.5 pb-2 pt-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan"
 
 const search = ref("")
-
-// ── PO balances (subtotal minus all linked invoices) ───────────
-const poInvoicedMap = computed(() => {
-  const m: Record<string, number> = {}
-  for (const i of invoices.value ?? []) { if (i.po_no) m[i.po_no] = (m[i.po_no] ?? 0) + i.subtotal }
-  return m
-})
-function poBalanceFor(po: PurchaseOrder): number {
-  return po.subtotal - (poInvoicedMap.value[po.po_no] ?? 0)
-}
-
-const showOutstandingPOsOnly = ref(false)
-const filteredPOs = computed(() =>
-  (pos.value ?? [])
-    .filter((p) => !search.value || p.po_no.toLowerCase().includes(search.value.toLowerCase()) || (p.description ?? "").toLowerCase().includes(search.value.toLowerCase()))
-    .filter((p) => !showOutstandingPOsOnly.value || poBalanceFor(p) > 0)
-    .sort((a, b) => (b.po_date ?? "").localeCompare(a.po_date ?? ""))
-)
-const filteredInvoices = computed(() =>
-  (invoices.value ?? [])
-    .filter((i) => !search.value || i.invoice_no.toLowerCase().includes(search.value.toLowerCase()) || (i.description ?? "").toLowerCase().includes(search.value.toLowerCase()))
-    .sort((a, b) => (b.invoice_date ?? "").localeCompare(a.invoice_date ?? ""))
-)
-// ── Shared options ────────────────────────────────────────────
-const assetOptions = computed(() => [...(assets.value ?? [])].sort((a, b) => a.asset_id.localeCompare(b.asset_id)).map((a) => ({ label: `${a.asset_id} — ${a.manufacturer}`, value: a.asset_id })))
-const supplierOptions = computed(() => (suppliers.value ?? []).map((s) => ({ label: s.name, value: s.supplier_id })))
-const locationOptions = computed(() => (locations.value ?? []).map((l) => ({ label: l.name, value: l.location_id })))
-const poOptions = computed(() => [
-  { label: "— None —", value: null },
-  ...[...(pos.value ?? [])].sort((a, b) => (b.po_date ?? "").localeCompare(a.po_date ?? "")).map((p) => ({ label: `${p.po_no}${p.description ? ` — ${p.description}` : ""}`, value: p.po_no })),
+const siteFilter = ref<number | null>(null)
+const siteOptions = computed(() => [
+  { label: "All sites", value: null as number | null },
+  ...(locations.value ?? []).map((l) => ({ label: l.name, value: l.location_id ?? null })),
 ])
-const workOrderOptions = computed(() => [
-  { label: "— None —", value: null },
-  ...[...(workOrders.value ?? [])].sort((a, b) => (b.work_order_id ?? 0) - (a.work_order_id ?? 0)).map((w) => ({ label: `WO-${w.work_order_id}${w.description ? ` — ${w.description}` : ""}`, value: w.work_order_id })),
-])
-const costCentreOptions = computed(() => (costCentres.value ?? []).map((c) => ({ label: `${c.gl_code}${c.description ? ` — ${c.description}` : ""}`, value: c.gl_code })))
-const poTypeOptions = ["corrective", "predictive", "preventative", "consumables", "rental"]
-const invoiceStatusOptions = ["processing", "submitted", "on_hold"]
-const invoiceTypeOptions = ["parts", "parts_and_labour", "labour", "consumables", "services"]
-function monthToFY(yyyyMm: string): string {
-  const [year, month] = yyyyMm.split("-").map(Number)
-  const fyEnd = month >= 4 ? year + 1 : year
-  return `FY${String(fyEnd).slice(-2)}`
+const siteMatches = (r: { location_id?: number; asset_id?: string }) =>
+  siteFilter.value == null || (r.location_id ?? assetById.value.get(r.asset_id ?? "")?.location_id) === siteFilter.value
+const textMatches = (fields: (string | undefined | null)[]) => {
+  const q = search.value.trim().toLowerCase()
+  return !q || fields.some((s) => (s ?? "").toLowerCase().includes(q))
 }
+const filtering = computed(() => !!search.value.trim() || siteFilter.value != null)
+function clearFilters() { search.value = ""; siteFilter.value = null }
 
-// ── PO Modal ──────────────────────────────────────────────────
-const showPOModal = ref(false)
-const poEditing = ref<PurchaseOrder | null>(null)
-const poForm = ref<Partial<PurchaseOrder>>({ po_type: "corrective", subtotal: 0 })
-const savingPO = ref(false)
-const poError = ref<string | null>(null)
-const poModalTab = ref<"details" | "invoices">("details")
+// ── Purchase orders ────────────────────────────────────────────
+const tallies = computed(() => new Map((pos.value ?? []).map((p) => [p.po_no, finPoTally(p, invoices.value ?? [])])))
+const tally = (p: PurchaseOrder) => tallies.value.get(p.po_no)!
+const poMatches = (p: PurchaseOrder) => siteMatches(p) && textMatches([p.po_no, p.description, supplier(p.supplier_id), siteOf(p), p.cost_centre_id, assetById.value.get(p.asset_id ?? "")?.alias])
+const oldestFirst = (a: PurchaseOrder, b: PurchaseOrder) => (a.po_date ?? "").localeCompare(b.po_date ?? "")
+const newestFirst = (a: PurchaseOrder, b: PurchaseOrder) => (b.po_date ?? "").localeCompare(a.po_date ?? "")
 
-const poRelatedInvoices = computed(() =>
-  poEditing.value
-    ? (invoices.value ?? []).filter((i) => i.po_no === poEditing.value!.po_no)
-    : []
-)
-const poInvoicedTotal = computed(() => poRelatedInvoices.value.reduce((s, i) => s + i.subtotal, 0))
-const poBalance = computed(() => (poForm.value.subtotal ?? 0) - poInvoicedTotal.value)
+const overAll = computed(() => (pos.value ?? []).filter((p) => tally(p).state === "over").sort((a, b) => tally(a).left - tally(b).left))
+const openAll = computed(() => (pos.value ?? []).filter((p) => tally(p).state === "open").sort(oldestFirst))
+const overPos = computed(() => overAll.value.filter(poMatches))
+const openPos = computed(() => openAll.value.filter(poMatches))
+const donePos = computed(() => (pos.value ?? []).filter((p) => tally(p).state === "done" && poMatches(p)).sort(newestFirst))
+const openLeft = computed(() => openPos.value.reduce((s, p) => s + tally(p).left, 0))
+const showDone = ref(false)
 
-function openCreatePO() {
-  poEditing.value = null
-  poForm.value = { po_type: "corrective", subtotal: 0 }
-  poError.value = null
-  poModalTab.value = "details"
-  showPOModal.value = true
+/** Raised over a month ago with nothing invoiced: worth chasing. */
+const STALE_PO_DAYS = 30
+const isStale = (p: PurchaseOrder) => tally(p).count === 0 && ageDays(p.po_date) > STALE_PO_DAYS
+function poTile(p: PurchaseOrder) {
+  const t = tally(p)
+  if (t.state === "over") return "bg-down"
+  if (t.state === "open") return isStale(p) ? "bg-attn" : "ring-1 ring-inset ring-ink-2"
+  return "bg-rule"
 }
-
-async function openEditPO(row: PurchaseOrder) {
-  poEditing.value = row
-  poForm.value = { ...await getPO(row.po_no) }
-  poError.value = null
-  poModalTab.value = "details"
-  showPOModal.value = true
+function poLine(p: PurchaseOrder) {
+  const a = assetById.value.get(p.asset_id ?? "")
+  return finSentences([supplier(p.supplier_id) ?? "No supplier", a ? a.alias || a.asset_id : siteOf(p), p.po_date ? woShortDate(p.po_date, true) : null])
 }
-
-function openInvoiceFromPO(inv: Invoice) {
-  showPOModal.value = false
-  openEditInvoice(inv)
+function poNote(p: PurchaseOrder) {
+  const t = tally(p)
+  if (t.state === "over") return { text: `${finMoney(-t.left)} over`, tone: "text-down" }
+  if (t.state === "done") return { text: `${t.count} ${plural(t.count, "invoice", "invoices")}`, tone: "text-ink-2" }
+  if (!t.count) return { text: "all of it left", tone: "text-ink-2" }
+  return { text: `${finMoney(t.left)} left`, tone: "text-ink-2" }
 }
+const poPct = (p: PurchaseOrder) => (p.subtotal ? Math.min(100, (tally(p).invoiced / p.subtotal) * 100) : 0)
 
-async function savePO() {
-  savingPO.value = true
-  poError.value = null
-  try {
-    if (poEditing.value) {
-      await updatePO(poEditing.value.po_no, poForm.value as PurchaseOrder)
-    } else {
-      await createPO(poForm.value as PurchaseOrder)
-    }
-    await refreshPOs()
-    showPOModal.value = false
-  } catch (e: unknown) {
-    poError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingPO.value = false
+// ── Invoices, by month ─────────────────────────────────────────
+const invMatches = (i: Invoice) => siteMatches(i) && textMatches([i.invoice_no, i.description, supplier(i.supplier_id), i.po_no, siteOf(i), finInvoiceGl(i, poGl.value).gl, i.work_order_id ? `wo ${i.work_order_id}` : ""])
+const invoiceMonths = computed(() => {
+  const groups = new Map<string, Invoice[]>()
+  for (const i of invoices.value ?? []) {
+    if (!invMatches(i)) continue
+    const ym = (finInvoiceDate(i) ?? "").slice(0, 7) || "undated"
+    if (!groups.has(ym)) groups.set(ym, [])
+    groups.get(ym)!.push(i)
   }
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a === "undated" ? 1 : b === "undated" ? -1 : b.localeCompare(a)))
+    .map(([ym, list]) => ({
+      ym,
+      label: ym === "undated" ? "No date" : finMonthLong(ym),
+      list: list.sort((a, b) => (finInvoiceDate(b) ?? "").localeCompare(finInvoiceDate(a) ?? "")),
+      total: list.reduce((s, i) => s + (i.subtotal ?? 0), 0),
+      unbudgeted: list.filter((i) => !finInvoiceGl(i, poGl.value).gl).length,
+    }))
+})
+const MONTHS_SHOWN = 4
+const showAllMonths = ref(false)
+const shownMonths = computed(() => (showAllMonths.value || filtering.value ? invoiceMonths.value : invoiceMonths.value.slice(0, MONTHS_SHOWN)))
+function invLine(i: Invoice) {
+  return finSentences([supplier(i.supplier_id) ?? "No supplier", woShortDate(finInvoiceDate(i), true), i.po_no ? `PO ${i.po_no}` : "No PO", invoiceTypeLabel[i.invoice_type]])
 }
 
-// ── Invoice Modal ─────────────────────────────────────────────
-const showInvoiceModal = ref(false)
-const invoiceEditing = ref<Invoice | null>(null)
-const invoiceForm = ref<Partial<Invoice>>({ status: "processing", invoice_type: "parts", subtotal: 0, tax_cert: false })
-const savingInvoice = ref(false)
-const invoiceError = ref<string | null>(null)
+// ── Budget grid ────────────────────────────────────────────────
+const currentFy = finFyOf(today)
+const fyChoices = computed(() => {
+  const set = new Set<number>([currentFy])
+  for (const b of budgets.value ?? []) { const n = Number(String(b.financial_year).replace(/\D/g, "")); if (n) set.add(2000 + n) }
+  return [...set].sort((a, b) => b - a).map((y) => ({ label: finFyName(y), value: y }))
+})
+const fy = ref<number>(currentFy)
+const fyMonths = computed(() => finFyMonths(fy.value))
+const nowYm = woTodayIso().slice(0, 7)
+const monthsGone = computed(() => fyMonths.value.filter((m) => m <= nowYm))
 
-function openCreateInvoice() {
-  invoiceEditing.value = null
-  invoiceForm.value = { status: "processing", invoice_type: "parts", subtotal: 0, tax_cert: false }
-  invoiceError.value = null
-  showInvoiceModal.value = true
+const grid = computed(() => {
+  const months = fyMonths.value
+  const rows = new Map<string, { gl: string; name: string; budget: Record<string, number>; spent: Record<string, number> }>()
+  const row = (gl: string) => {
+    if (!rows.has(gl)) {
+      const cc = (costCentres.value ?? []).find((c) => c.gl_code === gl)
+      rows.set(gl, { gl, name: finCcName(cc, cc?.location_id != null ? siteName.value.get(cc.location_id) : undefined), budget: {}, spent: {} })
+    }
+    return rows.get(gl)!
+  }
+  for (const c of costCentres.value ?? []) row(c.gl_code)
+  for (const b of budgets.value ?? []) {
+    const ym = String(b.month).slice(0, 7)
+    if (b.gl_code && months.includes(ym)) { const r = row(b.gl_code); r.budget[ym] = (r.budget[ym] ?? 0) + b.amount }
+  }
+  let unbudgetedSpend = 0
+  for (const i of invoices.value ?? []) {
+    const ym = (finInvoiceDate(i) ?? "").slice(0, 7)
+    if (!months.includes(ym)) continue
+    const gl = finInvoiceGl(i, poGl.value).gl
+    if (!gl) { unbudgetedSpend += i.subtotal ?? 0; continue }
+    const r = row(gl); r.spent[ym] = (r.spent[ym] ?? 0) + (i.subtotal ?? 0)
+  }
+  const sum = (o: Record<string, number>, keys = months) => keys.reduce((s, k) => s + (o[k] ?? 0), 0)
+  const list = [...rows.values()].map((r) => {
+    const year = sum(r.budget)
+    const toDate = sum(r.budget, monthsGone.value)
+    const spent = sum(r.spent)
+    const state = year && spent > year ? "over" : toDate && spent > toDate ? "ahead" : "ok"
+    return { ...r, year, toDate, spentTotal: spent, state, pct: year ? Math.round((spent / year) * 100) : null }
+  }).filter((r) => r.year || r.spentTotal || (costCentres.value ?? []).some((c) => c.gl_code === r.gl))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.gl.localeCompare(b.gl))
+  return { list, unbudgetedSpend }
+})
+const gridTotals = computed(() => {
+  const months: Record<string, number> = {}
+  for (const m of fyMonths.value) months[m] = grid.value.list.reduce((s, r) => s + (r.budget[m] ?? 0), 0)
+  const year = grid.value.list.reduce((s, r) => s + r.year, 0)
+  const spent = grid.value.list.reduce((s, r) => s + r.spentTotal, 0)
+  const toDate = grid.value.list.reduce((s, r) => s + r.toDate, 0)
+  return { months, year, spent, toDate }
+})
+/** Grid cells: "350k", "1.2M", "920". */
+const cell = (n?: number) => {
+  if (!n) return ""
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`
+  return String(Math.round(n))
 }
-
-async function openEditInvoice(row: Invoice) {
-  invoiceEditing.value = row
-  invoiceForm.value = { ...await getInvoice(row.id!) }
-  invoiceError.value = null
-  showInvoiceModal.value = true
-}
-
-// Prefill the budget line from the selected PO's cost centre, without overwriting
-// a value the user already chose directly (e.g. for invoices with no PO).
-watch(() => invoiceForm.value.po_no, (poNo) => {
-  if (!poNo || invoiceForm.value.cost_centre_id) return
-  const po = (pos.value ?? []).find((p) => p.po_no === poNo)
-  if (po?.cost_centre_id) invoiceForm.value.cost_centre_id = po.cost_centre_id
+const budgetSentence = computed(() => {
+  const t = gridTotals.value
+  const name = finFyName(fy.value)
+  const n = grid.value.list.filter((r) => r.year).length
+  if (!t.year) return `No budget is set for ${name} yet. Select a cost centre to set its year.`
+  const over = grid.value.list.filter((r) => r.state === "over")
+  const ahead = grid.value.list.filter((r) => r.state === "ahead")
+  const lead = `${name} budget is ${finShort(t.year)} across ${n} cost ${plural(n, "centre", "centres")}, ${finShort(t.spent)} spent so far.`
+  if (over.length) return `${lead} ${over.length} ${plural(over.length, "has", "have")} spent past ${plural(over.length, "its", "their")} whole year.`
+  if (ahead.length) return `${lead} ${ahead.length} ${plural(ahead.length, "is", "are")} spending ahead of budget.`
+  return lead
 })
 
-async function saveInvoice() {
-  savingInvoice.value = true
-  invoiceError.value = null
-  try {
-    if (invoiceEditing.value?.id) {
-      await updateInvoice(invoiceEditing.value.id, invoiceForm.value as Invoice)
-    } else {
-      await createInvoice(invoiceForm.value as Invoice)
-    }
-    await refreshInvoices()
-    showInvoiceModal.value = false
-  } catch (e: unknown) {
-    invoiceError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingInvoice.value = false
-  }
-}
+// ── Headline ───────────────────────────────────────────────────
+const thisMonth = computed(() => {
+  const ym = nowYm
+  const list = (invoices.value ?? []).filter((i) => (finInvoiceDate(i) ?? "").startsWith(ym))
+  return { count: list.length, total: list.reduce((s, i) => s + (i.subtotal ?? 0), 0), label: today.toLocaleDateString("default", { month: "long" }) }
+})
+const headline = computed(() => {
+  const over = overAll.value
+  if (over.length === 1) return `PO ${over[0].po_no} is invoiced ${finMoney(-tally(over[0]).left)} past its value.`
+  if (over.length > 1) return `${over.length} purchase orders are invoiced past their value. ${over[0].po_no} is ${finMoney(-tally(over[0]).left)} over.`
+  const n = openAll.value.length
+  if (n) return `${n} purchase ${plural(n, "order has", "orders have")} ${finShort(openAll.value.reduce((s, p) => s + tally(p).left, 0))} still to invoice.`
+  return "Every purchase order is fully invoiced."
+})
+const subline = computed(() => {
+  const parts: string[] = []
+  const n = openAll.value.length
+  const stale = openAll.value.filter(isStale).length
+  if (overAll.value.length && n) parts.push(`${n} open ${plural(n, "PO has", "POs have")} ${finShort(openAll.value.reduce((s, p) => s + tally(p).left, 0))} still to invoice.`)
+  if (stale) parts.push(`${stale} ${plural(stale, "has", "have")} had nothing invoiced in over a month.`)
+  const m = thisMonth.value
+  parts.push(m.count ? `${m.label} so far: ${finShort(m.total)} invoiced.` : `Nothing invoiced in ${m.label} yet.`)
+  return parts.join(" ")
+})
 
-// ── Budget Modal ──────────────────────────────────────────────
-const showBudgetModal = ref(false)
-const budgetEditing = ref<Budget | null>(null)
-const budgetForm = ref<Partial<Budget>>({})
-const savingBudget = ref(false)
-const budgetError = ref<string | null>(null)
+// ── Records ────────────────────────────────────────────────────
+const showPo = ref(false)
+const poNo = ref<string | null>(null)
+function openPo(no: string | null) { poNo.value = no; showPo.value = true }
 
-function openCreateBudget() {
-  budgetEditing.value = null
-  budgetForm.value = {}
-  budgetError.value = null
-  showBudgetModal.value = true
-}
+const showInvoice = ref(false)
+const invoiceMounted = ref(false)
+const invoiceId = ref<number | null>(null)
+const invoicePrefill = ref<Partial<Invoice> | undefined>()
+function openInvoice(id: number | null, prefill?: Partial<Invoice>) { invoiceId.value = id; invoicePrefill.value = prefill; invoiceMounted.value = true; showInvoice.value = true }
 
-function openEditBudget(row: Budget) {
-  budgetEditing.value = row
-  budgetForm.value = { ...row, month: row.month ? String(row.month).slice(0, 7) : undefined }
-  budgetError.value = null
-  showBudgetModal.value = true
-}
+const showBudget = ref(false)
+const budgetGl = ref<string | null>(null)
+function openBudget(gl: string) { budgetGl.value = gl; showBudget.value = true }
 
-async function saveBudgetEntry() {
-  savingBudget.value = true
-  budgetError.value = null
-  try {
-    const payload = { ...budgetForm.value }
-    if (payload.month && /^\d{4}-\d{2}$/.test(String(payload.month))) {
-      payload.financial_year = monthToFY(String(payload.month))
-      payload.month = `${payload.month}-01` as any
-    }
-    if (budgetEditing.value?.id) {
-      await updateBudget(budgetEditing.value.id, payload as Budget)
-    } else {
-      await createBudget(payload as Budget)
-    }
-    await refreshBudgets()
-    showBudgetModal.value = false
-  } catch (e: unknown) {
-    budgetError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingBudget.value = false
-  }
-}
+const showWo = ref(false)
+const woId = ref<number | null>(null)
+function openWo(id: number) { woId.value = id; showWo.value = true }
 
-// ── Delete modals ─────────────────────────────────────────────
-const deletePOTarget = ref<PurchaseOrder | null>(null)
-const deletingPO = ref(false)
-const showDeletePOModal = computed({ get: () => !!deletePOTarget.value, set: (v) => { if (!v) deletePOTarget.value = null } })
+// Records hand off to each other; wait for the closing one to finish before opening the next
+const handOff = (fn: () => void) => setTimeout(fn, 150)
+async function onFinanceSaved() { await Promise.all([refreshPos(), refreshInvoices()]) }
 
-async function confirmDeletePO() {
-  if (!deletePOTarget.value) return
-  deletingPO.value = true
-  try { await removePO(deletePOTarget.value.po_no); await refreshPOs(); deletePOTarget.value = null }
-  finally { deletingPO.value = false }
-}
-
-const deleteInvoiceTarget = ref<Invoice | null>(null)
-const deletingInvoice = ref(false)
-const showDeleteInvoiceModal = computed({ get: () => !!deleteInvoiceTarget.value, set: (v) => { if (!v) deleteInvoiceTarget.value = null } })
-
-async function confirmDeleteInvoice() {
-  if (!deleteInvoiceTarget.value?.id) return
-  deletingInvoice.value = true
-  try { await removeInvoice(deleteInvoiceTarget.value.id); await refreshInvoices(); deleteInvoiceTarget.value = null }
-  finally { deletingInvoice.value = false }
-}
-
-const deleteBudgetTarget = ref<Budget | null>(null)
-const deletingBudget = ref(false)
-const showDeleteBudgetModal = computed({ get: () => !!deleteBudgetTarget.value, set: (v) => { if (!v) deleteBudgetTarget.value = null } })
-
-async function confirmDeleteBudget() {
-  if (!deleteBudgetTarget.value?.id) return
-  deletingBudget.value = true
-  try { await removeBudget(deleteBudgetTarget.value.id); await refreshBudgets(); deleteBudgetTarget.value = null }
-  finally { deletingBudget.value = false }
-}
+// /finance?po=R123 and ?invoice=12 open a record; ?new=po or ?new=invoice start one.
+onMounted(() => {
+  const q = route.query
+  if (q.po) openPo(String(q.po))
+  else if (q.invoice) openInvoice(Number(q.invoice))
+  else if (q.new === "po") openPo(null)
+  else if (q.new === "invoice") openInvoice(null)
+  if (q.po || q.invoice || q.new) router.replace({ query: { ...q, po: undefined, invoice: undefined, new: undefined } })
+})
 </script>
 
 <template>
-  <div class="space-y-4">
-    <!-- Tabs -->
-    <div class="flex gap-2 border-b border-gray-200 dark:border-slate-700">
-      <button v-for="tab in [{ value: 'pos', label: 'Purchase Orders' }, { value: 'invoices', label: 'Invoices' }, { value: 'budgets', label: 'Budgets' }]" :key="tab.value"
-        class="border-b-2 px-4 py-2 text-sm font-medium transition-colors"
-        :class="activeTab === tab.value ? 'border-primary-500 text-primary-600' : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-300'"
-        @click="activeTab = tab.value">
-        {{ tab.label }}
+  <div class="mx-auto w-full max-w-5xl text-ink">
+
+    <!-- Headline -->
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div class="max-w-3xl">
+        <h1 class="font-display text-2xl font-semibold leading-tight sm:text-[1.75rem]">{{ headline }}</h1>
+        <p class="mt-0.5 text-sm text-ink-2">
+          {{ subline }}
+          <NuxtLink to="/reports?tab=budget" class="text-plan hover:underline">How the budget year is going</NuxtLink>
+        </p>
+      </div>
+      <UButton v-if="view === 'pos'" icon="i-heroicons-plus" @click="openPo(null)">Add a PO</UButton>
+      <UButton v-else-if="view === 'invoices'" icon="i-heroicons-plus" @click="openInvoice(null)">Add an invoice</UButton>
+    </div>
+
+    <div class="mb-3 flex gap-5 border-b border-rule" role="tablist" aria-label="View">
+      <button
+        v-for="t in views" :key="t.v"
+        type="button" role="tab" :aria-selected="view === t.v"
+        :class="[tabBase, view === t.v ? 'border-ink text-ink' : 'border-transparent text-ink-2 hover:text-ink']"
+        @click="view = t.v"
+      >{{ t.l }}</button>
+    </div>
+
+    <div v-if="view !== 'budget'" class="mb-3 grid grid-cols-1 gap-2 sm:flex">
+      <UInput
+        v-model="search"
+        :placeholder="view === 'pos' ? 'Search PO number, supplier, machine or what it was for' : 'Search invoice or PO number, supplier or budget line'"
+        leading-icon="i-heroicons-magnifying-glass" aria-label="Search" class="sm:min-w-64 sm:flex-1"
+      />
+      <USelect v-model="siteFilter" :items="siteOptions" aria-label="Site" class="sm:w-44" />
+    </div>
+
+    <!-- Purchase orders -->
+    <div v-if="view === 'pos'" class="rounded-md bg-panel">
+      <section v-if="overPos.length" aria-labelledby="po-over">
+        <h2 id="po-over" class="px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2">Invoiced past their value, {{ overPos.length }}</h2>
+        <ul>
+          <li v-for="p in overPos" :key="p.po_no" class="border-t border-rule">
+            <PoRow :po="p" :tile="poTile(p)" :line="poLine(p)" :note="poNote(p)" :pct="poPct(p)" :over="true" @open="openPo(p.po_no)" />
+          </li>
+        </ul>
+      </section>
+
+      <section :class="overPos.length ? 'border-t border-rule' : ''" aria-labelledby="po-open">
+        <h2 id="po-open" class="px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2">Waiting on invoices<template v-if="openPos.length">, {{ openPos.length }}, {{ finShort(openLeft) }} left</template></h2>
+        <ul v-if="openPos.length">
+          <li v-for="p in openPos" :key="p.po_no" class="border-t border-rule">
+            <PoRow :po="p" :tile="poTile(p)" :line="poLine(p)" :note="poNote(p)" :pct="poPct(p)" :stale="isStale(p) ? `Nothing invoiced in ${woSpan(ageDays(p.po_date))}` : ''" @open="openPo(p.po_no)" />
+          </li>
+        </ul>
+        <div v-else class="border-t border-rule px-4 py-8 text-center text-sm text-ink-2">
+          <template v-if="filtering">
+            No open purchase orders match these filters.
+            <button type="button" class="ml-1 cursor-pointer text-plan hover:underline" @click="clearFilters">Clear filters</button>
+          </template>
+          <template v-else>No purchase orders are waiting on invoices.</template>
+        </div>
+      </section>
+
+      <section class="border-t border-rule" aria-labelledby="po-done">
+        <h2 id="po-done">
+          <button
+            type="button" :aria-expanded="showDone"
+            class="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-left text-[13px] text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+            @click="showDone = !showDone"
+          >
+            <span>Fully invoiced, {{ donePos.length }}</span>
+            <UIcon :name="showDone ? 'i-heroicons-chevron-up' : 'i-heroicons-chevron-down'" class="h-4 w-4" aria-hidden="true" />
+          </button>
+        </h2>
+        <ul v-if="showDone">
+          <li v-for="p in donePos" :key="p.po_no" class="border-t border-rule">
+            <button type="button" class="grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-3 px-3 py-1.5 text-left text-[13px] hover:bg-ground/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan" @click="openPo(p.po_no)">
+              <span class="min-w-0 truncate"><span class="font-medium">{{ p.po_no }}</span> <span class="text-ink-2">{{ firstLine(p.description) }}, {{ supplier(p.supplier_id) ?? "no supplier" }}, {{ woShortDate(p.po_date, true) }}</span></span>
+              <span class="tabular-nums">{{ finMoney(p.subtotal) }}</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- Invoices -->
+    <div v-else-if="view === 'invoices'" class="rounded-md bg-panel">
+      <section v-for="(m, idx) in shownMonths" :key="m.ym" :class="idx ? 'border-t border-rule' : ''" :aria-labelledby="`inv-${m.ym}`">
+        <h2 :id="`inv-${m.ym}`" class="flex flex-wrap items-baseline justify-between gap-x-3 px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2">
+          <span><span class="font-display text-[15px] font-semibold text-ink">{{ m.label }}</span>, {{ m.list.length }} {{ plural(m.list.length, "invoice", "invoices") }}<template v-if="m.unbudgeted">, <span class="text-attn-ink">{{ m.unbudgeted }} on no budget</span></template></span>
+          <span class="tabular-nums text-ink">{{ finMoney(m.total) }}</span>
+        </h2>
+        <ul>
+          <li v-for="i in m.list" :key="i.id" class="border-t border-rule">
+            <button
+              type="button"
+              class="grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-3 py-2 text-left hover:bg-ground/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+              @click="openInvoice(i.id!)"
+            >
+              <span class="min-w-0">
+                <span class="block truncate text-[14px]"><span class="font-medium">{{ i.invoice_no }}</span> <span class="text-ink-2">{{ firstLine(i.description) }}</span></span>
+                <span class="block text-[13px] text-ink-2">
+                  {{ invLine(i) }}.
+                  <span v-if="!finInvoiceGl(i, poGl).gl" class="text-attn-ink">Counts against no budget.</span>
+                  <template v-else>{{ finInvoiceGl(i, poGl).gl }}.</template>
+                </span>
+              </span>
+              <span class="pt-px text-[14px] tabular-nums">{{ finMoney(i.subtotal) }}</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+      <div v-if="!shownMonths.length" class="px-4 py-8 text-center text-sm text-ink-2">
+        <template v-if="filtering">
+          No invoices match these filters.
+          <button type="button" class="ml-1 cursor-pointer text-plan hover:underline" @click="clearFilters">Clear filters</button>
+        </template>
+        <template v-else>No invoices yet. Add one as it arrives from a supplier.</template>
+      </div>
+      <button
+        v-if="!filtering && invoiceMonths.length > MONTHS_SHOWN"
+        type="button" :aria-expanded="showAllMonths"
+        class="flex w-full cursor-pointer items-center justify-between border-t border-rule px-3 py-2.5 text-left text-[13px] text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+        @click="showAllMonths = !showAllMonths"
+      >
+        <span>{{ showAllMonths ? "Show only the last few months" : `Earlier months, ${invoiceMonths.length - MONTHS_SHOWN}` }}</span>
+        <UIcon :name="showAllMonths ? 'i-heroicons-chevron-up' : 'i-heroicons-chevron-down'" class="h-4 w-4" aria-hidden="true" />
       </button>
     </div>
 
-    <UCard>
-      <template #header>
-        <div class="flex items-center justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-3">
-            <UInput v-if="activeTab !== 'budgets'" v-model="search" placeholder="Search..." leading-icon="i-heroicons-magnifying-glass" class="max-w-sm" />
-            <label v-if="activeTab === 'pos'" class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 select-none">
-              <UCheckbox v-model="showOutstandingPOsOnly" />
-              Open PO's
-            </label>
-          </div>
-          <div class="flex gap-2">
-            <UButton v-if="activeTab === 'pos'" leading-icon="i-heroicons-plus" @click="openCreatePO" class="!bg-blue-700 hover:!bg-blue-800">New PO</UButton>
-            <UButton v-if="activeTab === 'invoices'" leading-icon="i-heroicons-plus" @click="openCreateInvoice" class="!bg-blue-700 hover:!bg-blue-800">New Invoice</UButton>
-            <UButton v-if="activeTab === 'budgets'" leading-icon="i-heroicons-plus" @click="openCreateBudget" class="!bg-blue-700 hover:!bg-blue-800">New Budget</UButton>
-          </div>
-        </div>
-      </template>
-
-      <!-- Purchase Orders card list -->
-      <div v-if="activeTab === 'pos'" class="space-y-2">
-        <div v-if="filteredPOs.length === 0" class="py-12 text-center text-sm text-gray-400 dark:text-slate-500">
-          No purchase orders found.
-        </div>
-        <div
-          v-for="po in filteredPOs"
-          :key="po.po_no"
-          class="flex cursor-pointer items-start gap-4 rounded-lg px-5 py-4 ring-1 ring-gray-200 dark:ring-slate-700 hover:bg-blue-50/40 dark:hover:bg-blue-500/10 transition-colors border-l-4 border-l-transparent"
-          @click="openEditPO(po)"
-        >
-          <div class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-slate-800">
-            <UIcon name="i-heroicons-document-text" class="h-4 w-4 text-gray-400 dark:text-slate-500" />
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ po.po_no }}</span>
-            </div>
-            <p class="mt-0.5 truncate text-xs text-gray-500 dark:text-slate-400" :title="po.description ?? ''">{{ po.description ?? "—" }}</p>
-            <div class="mt-1.5 flex flex-wrap items-center gap-2">
-              <span
-                v-if="po.po_type"
-                class="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium capitalize"
-                :class="poTypeStyles[po.po_type] ?? 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400'"
-              >{{ po.po_type }}</span>
-              <span v-if="po.po_date" class="flex items-center gap-1 text-[11px] text-gray-400 dark:text-slate-500">
-                <UIcon name="i-heroicons-calendar" class="h-3 w-3" />
-                {{ fmtDate(po.po_date) }}
-              </span>
-            </div>
-          </div>
-          <div class="shrink-0 flex flex-col items-end gap-1">
-            <span class="text-sm font-semibold text-slate-700 dark:text-slate-300">${{ po.subtotal.toLocaleString('en-US', { minimumFractionDigits: 2 }) }}</span>
-            <span class="text-[11px] font-medium" :class="poBalanceFor(po) > 0 ? 'text-amber-600' : 'text-gray-400 dark:text-slate-500'">
-              Balance: ${{ poBalanceFor(po).toLocaleString('en-US', { minimumFractionDigits: 2 }) }}
-            </span>
-            <UButton v-if="isAdmin" variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click.stop="deletePOTarget = po" />
-          </div>
-        </div>
+    <!-- Budget -->
+    <div v-else>
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <p class="max-w-3xl text-sm">{{ budgetSentence }} <span class="text-ink-2">Select a cost centre to set its year.</span></p>
+        <USelect v-model="fy" :items="fyChoices" aria-label="Financial year" class="w-28" />
       </div>
-
-      <!-- Invoices card list -->
-      <div v-else-if="activeTab === 'invoices'" class="space-y-2">
-        <div v-if="filteredInvoices.length === 0" class="py-12 text-center text-sm text-gray-400 dark:text-slate-500">
-          No invoices found.
-        </div>
-        <div
-          v-for="inv in filteredInvoices"
-          :key="inv.id"
-          class="flex cursor-pointer items-start gap-4 rounded-lg px-5 py-4 ring-1 ring-gray-200 dark:ring-slate-700 hover:bg-blue-50/40 dark:hover:bg-blue-500/10 transition-colors border-l-4 border-l-transparent"
-          @click="openEditInvoice(inv)"
-        >
-          <div class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-slate-800">
-            <UIcon name="i-heroicons-banknotes" class="h-4 w-4 text-gray-400 dark:text-slate-500" />
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ inv.invoice_no }}</span>
-            </div>
-            <p class="mt-0.5 truncate text-xs text-gray-500 dark:text-slate-400" :title="inv.description ?? ''">{{ inv.description ?? "—" }}</p>
-            <div class="mt-1.5 flex flex-wrap items-center gap-2">
-              <span
-                v-if="inv.invoice_type"
-                class="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium capitalize"
-                :class="invoiceTypeStyles[inv.invoice_type] ?? 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400'"
-              >{{ inv.invoice_type.replace(/_/g, " ") }}</span>
-              <span v-if="inv.invoice_date" class="flex items-center gap-1 text-[11px] text-gray-400 dark:text-slate-500">
-                <UIcon name="i-heroicons-calendar" class="h-3 w-3" />
-                {{ fmtDate(inv.invoice_date) }}
-              </span>
-              <span v-if="inv.cost_centre_id" class="flex items-center gap-1 text-[11px] text-gray-400 dark:text-slate-500">
-                <UIcon name="i-heroicons-banknotes" class="h-3 w-3" />
-                {{ inv.cost_centre_id }}
-              </span>
-            </div>
-          </div>
-          <div class="shrink-0 flex flex-col items-end gap-2">
-            <UBadge :color="invoiceStatusColors[inv.status] ?? 'neutral'" variant="soft" size="xs" class="capitalize">{{ inv.status }}</UBadge>
-            <span class="text-sm font-semibold text-slate-700 dark:text-slate-300">${{ inv.subtotal.toLocaleString('en-US', { minimumFractionDigits: 2 }) }}</span>
-            <UButton v-if="isAdmin" variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click.stop="deleteInvoiceTarget = inv" />
-          </div>
-        </div>
-      </div>
-
-      <!-- Budgets card list -->
-      <div v-else class="space-y-2">
-        <div v-if="(budgets ?? []).length === 0" class="py-12 text-center text-sm text-gray-400 dark:text-slate-500">
-          No budget entries found.
-        </div>
-        <div
-          v-for="b in budgets ?? []"
-          :key="b.id"
-          class="flex cursor-pointer items-start gap-4 rounded-lg px-5 py-4 ring-1 ring-gray-200 dark:ring-slate-700 hover:bg-blue-50/40 dark:hover:bg-blue-500/10 transition-colors border-l-4 border-l-transparent"
-          @click="openEditBudget(b)"
-        >
-          <div class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-slate-800">
-            <UIcon name="i-heroicons-chart-pie" class="h-4 w-4 text-gray-400 dark:text-slate-500" />
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ b.gl_code }}</span>
-              <span class="text-xs text-slate-400 dark:text-slate-500">· {{ b.financial_year }}</span>
-            </div>
-            <p class="mt-0.5 truncate text-xs text-gray-500 dark:text-slate-400">{{ b.notes ?? "—" }}</p>
-            <div class="mt-1.5 flex flex-wrap items-center gap-2">
-              <span class="flex items-center gap-1 text-[11px] text-gray-400 dark:text-slate-500">
-                <UIcon name="i-heroicons-calendar" class="h-3 w-3" />
-                {{ fmtDate(b.month) }}
-              </span>
-            </div>
-          </div>
-          <div class="shrink-0 flex flex-col items-end gap-2">
-            <span class="text-sm font-semibold text-slate-700 dark:text-slate-300">${{ b.amount.toLocaleString('en-US', { minimumFractionDigits: 2 }) }}</span>
-            <UButton v-if="isAdmin" variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click.stop="deleteBudgetTarget = b" />
-          </div>
-        </div>
-      </div>
-    </UCard>
-
-    <!-- PO Modal -->
-    <UModal v-model:open="showPOModal" :ui="{ content: 'max-w-2xl' }">
-      <template #content>
-        <div class="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex shrink-0 items-center gap-3 border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <div class="flex-1 min-w-0">
-              <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">{{ poEditing ? `Edit PO: ${poEditing.po_no}` : "New Purchase Order" }}</h3>
-            </div>
-            <span
-              v-if="poEditing"
-              class="rounded-lg px-3 py-1 text-sm font-bold tracking-wide shrink-0"
-              :class="poBalance < 0 ? 'bg-red-600 text-white' : 'bg-slate-800 text-white'"
+      <div class="overflow-x-auto rounded-md bg-panel">
+        <table class="w-full text-[13px] tabular-nums">
+          <caption class="sr-only">Budget by cost centre and month, with spend for the year</caption>
+          <thead>
+            <tr class="text-ink-2">
+              <th scope="col" class="px-3 pb-1.5 pt-2.5 text-left font-normal">Cost centre</th>
+              <th v-for="m in fyMonths" :key="m" scope="col" class="hidden px-1.5 pb-1.5 pt-2.5 text-right font-normal lg:table-cell" :class="m === nowYm ? 'text-ink' : ''">{{ finMonthShort(m) }}</th>
+              <th scope="col" class="px-2 pb-1.5 pt-2.5 text-right font-normal">Year</th>
+              <th scope="col" class="px-3 pb-1.5 pt-2.5 text-right font-normal">Spent</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="r in grid.list" :key="r.gl"
+              class="cursor-pointer border-t border-rule hover:bg-ground/60"
+              @click="openBudget(r.gl)"
             >
-              Balance: ${{ poBalance.toLocaleString('en-US', { minimumFractionDigits: 2 }) }}
-            </span>
-            <div class="flex-1 flex justify-end">
-              <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showPOModal = false" />
-            </div>
-          </div>
+              <th scope="row" class="px-3 py-2 text-left font-normal">
+                <button type="button" class="cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan" @click.stop="openBudget(r.gl)">
+                  <span class="block font-medium text-ink">{{ r.gl }}</span>
+                  <span class="block text-ink-2">{{ r.name }}</span>
+                </button>
+              </th>
+              <td
+                v-for="m in fyMonths" :key="m"
+                class="hidden px-1.5 py-2 text-right lg:table-cell"
+                :class="r.budget[m] != null && (r.spent[m] ?? 0) > r.budget[m] ? 'text-down' : m > nowYm ? 'text-ink-2' : ''"
+                :title="`${finMonthLong(m)}: ${finMoney(r.spent[m] ?? 0)} spent of ${r.budget[m] != null ? finMoney(r.budget[m]) : 'no budget'}`"
+              >{{ cell(r.budget[m]) }}</td>
+              <td class="px-2 py-2 text-right">{{ r.year ? cell(r.year) : "" }}<span v-if="!r.year" class="text-attn-ink">Not set</span></td>
+              <td class="px-3 py-2 text-right" :class="r.state === 'over' ? 'text-down' : r.state === 'ahead' ? 'text-attn-ink' : ''">
+                <template v-if="r.pct != null">{{ r.pct }}%</template>
+                <template v-else-if="r.spentTotal">{{ cell(r.spentTotal) }}</template>
+                <template v-else><span class="text-ink-2">0%</span></template>
+              </td>
+            </tr>
+            <tr class="border-t-2 border-ink font-semibold">
+              <th scope="row" class="px-3 py-2 text-left">All cost centres</th>
+              <td v-for="m in fyMonths" :key="m" class="hidden px-1.5 py-2 text-right lg:table-cell">{{ cell(gridTotals.months[m]) }}</td>
+              <td class="px-2 py-2 text-right">{{ cell(gridTotals.year) }}</td>
+              <td class="px-3 py-2 text-right" :class="gridTotals.year && gridTotals.spent > gridTotals.toDate ? 'text-attn-ink' : ''">{{ gridTotals.year ? `${Math.round((gridTotals.spent / gridTotals.year) * 100)}%` : cell(gridTotals.spent) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="mt-2 text-[13px] text-ink-2">
+        Spent is invoices dated in {{ finFyName(fy) }}, against their own budget line or their PO's.
+        Amber means spending is ahead of the budget for the months gone; red means past the whole year.
+        <template v-if="grid.unbudgetedSpend"> <span class="text-attn-ink">{{ finMoney(grid.unbudgetedSpend) }} of invoices count against no budget.</span></template>
+      </p>
+    </div>
 
-          <!-- Tab bar (edit mode only) -->
-          <div v-if="poEditing" class="flex shrink-0 gap-0 border-b border-gray-200 dark:border-slate-700 px-6">
-            <button
-              v-for="tab in [{ value: 'details', label: 'Details' }, { value: 'invoices', label: `Invoices (${poRelatedInvoices.length})` }]"
-              :key="tab.value"
-              class="border-b-2 px-4 py-3 text-sm font-medium transition-colors"
-              :class="poModalTab === tab.value ? 'border-primary-500 text-primary-600' : 'border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-300'"
-              @click="poModalTab = tab.value as 'details' | 'invoices'"
-            >{{ tab.label }}</button>
-          </div>
-
-          <div class="flex-1 overflow-y-auto px-6 py-5">
-            <!-- Details tab -->
-            <template v-if="!poEditing || poModalTab === 'details'">
-              <div class="grid grid-cols-2 gap-x-5 gap-y-4">
-                <UFormField label="PO No" required>
-                  <UInput v-model="poForm.po_no" placeholder="e.g. PO-2025-001" :disabled="!!poEditing" class="w-full" />
-                </UFormField>
-                <UFormField label="PO Date">
-                  <UInput v-model="poForm.po_date" type="date" class="w-full" />
-                </UFormField>
-                <UFormField label="Supplier">
-                  <USelect v-model="poForm.supplier_id" :items="supplierOptions" placeholder="Select supplier" class="w-full" />
-                </UFormField>
-                <UFormField label="Asset">
-                  <USelect v-model="poForm.asset_id" :items="assetOptions" placeholder="Select asset" class="w-full" />
-                </UFormField>
-                <UFormField label="Location">
-                  <USelect v-model="poForm.location_id" :items="locationOptions" placeholder="Select location" class="w-full" />
-                </UFormField>
-                <UFormField label="PO Type">
-                  <USelect v-model="poForm.po_type" :items="poTypeOptions" class="w-full" />
-                </UFormField>
-                <UFormField label="Cost Centre">
-                  <USelect v-model="poForm.cost_centre_id" :items="costCentreOptions" placeholder="Select cost centre" class="w-full" />
-                </UFormField>
-                <UFormField label="Subtotal" required>
-                  <UInput v-model.number="poForm.subtotal" type="number" step="0.01" class="w-full">
-                    <template #leading><span class="text-slate-400 dark:text-slate-500 text-sm select-none">$</span></template>
-                  </UInput>
-                </UFormField>
-                <UFormField label="Description" class="col-span-2">
-                  <UTextarea v-model="poForm.description" :rows="3" class="w-full" />
-                </UFormField>
-              </div>
-              <UAlert v-if="poError" color="error" variant="soft" :description="poError" class="mt-4" />
-            </template>
-
-            <!-- Invoices tab -->
-            <template v-else-if="poModalTab === 'invoices'">
-              <div class="mb-4 flex items-center gap-4 rounded-lg bg-slate-50 dark:bg-slate-800 px-4 py-3">
-                <div>
-                  <p class="text-xs text-slate-400 dark:text-slate-500">PO Value</p>
-                  <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">${{ (poForm.subtotal ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 }) }}</p>
-                </div>
-                <div>
-                  <p class="text-xs text-slate-400 dark:text-slate-500">Invoiced</p>
-                  <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">${{ poInvoicedTotal.toLocaleString('en-US', { minimumFractionDigits: 2 }) }}</p>
-                </div>
-                <div>
-                  <p class="text-xs text-slate-400 dark:text-slate-500">Balance</p>
-                  <p class="text-sm font-semibold" :class="poBalance < 0 ? 'text-red-600' : 'text-slate-800 dark:text-slate-100'">
-                    ${{ poBalance.toLocaleString('en-US', { minimumFractionDigits: 2 }) }}
-                  </p>
-                </div>
-              </div>
-
-              <div v-if="poRelatedInvoices.length === 0" class="py-10 text-center text-sm text-slate-400 dark:text-slate-500">
-                No invoices linked to this PO yet.
-              </div>
-              <div v-else class="space-y-2">
-                <div
-                  v-for="inv in poRelatedInvoices"
-                  :key="inv.id"
-                  class="flex cursor-pointer items-start gap-4 rounded-lg px-4 py-3 ring-1 ring-gray-200 dark:ring-slate-700 hover:bg-blue-50/40 dark:hover:bg-blue-500/10 transition-colors"
-                  @click="openInvoiceFromPO(inv)"
-                >
-                  <div class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-slate-800">
-                    <UIcon name="i-heroicons-banknotes" class="h-4 w-4 text-gray-400 dark:text-slate-500" />
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ inv.invoice_no }}</span>
-                    <p class="mt-0.5 truncate text-xs text-gray-500 dark:text-slate-400" :title="inv.description ?? ''">{{ inv.description ?? "—" }}</p>
-                    <div class="mt-1.5 flex flex-wrap items-center gap-2">
-                      <span
-                        v-if="inv.invoice_type"
-                        class="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium capitalize"
-                        :class="invoiceTypeStyles[inv.invoice_type] ?? 'bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400'"
-                      >{{ inv.invoice_type.replace(/_/g, " ") }}</span>
-                      <span v-if="inv.invoice_date" class="flex items-center gap-1 text-[11px] text-gray-400 dark:text-slate-500">
-                        <UIcon name="i-heroicons-calendar" class="h-3 w-3" />
-                        {{ fmtDate(inv.invoice_date) }}
-                      </span>
-                    </div>
-                  </div>
-                  <div class="shrink-0 flex flex-col items-end gap-2">
-                    <UBadge :color="invoiceStatusColors[inv.status] ?? 'neutral'" variant="soft" size="xs" class="capitalize">{{ inv.status }}</UBadge>
-                    <span class="text-sm font-semibold text-slate-700 dark:text-slate-300">${{ inv.subtotal.toLocaleString('en-US', { minimumFractionDigits: 2 }) }}</span>
-                  </div>
-                </div>
-              </div>
-            </template>
-          </div>
-
-          <div class="flex shrink-0 justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showPOModal = false">Cancel</UButton>
-            <UButton v-if="!poEditing || poModalTab === 'details'" :loading="savingPO" @click="savePO">{{ poEditing ? "Save Changes" : "Create PO" }}</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Invoice Modal -->
-    <UModal v-model:open="showInvoiceModal" :ui="{ content: 'max-w-2xl' }">
-      <template #content>
-        <div class="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex shrink-0 items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <div class="flex items-center gap-3 min-w-0">
-              <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100 shrink-0">{{ invoiceEditing ? `Edit Invoice #${invoiceEditing.id}` : "New Invoice" }}</h3>
-              <UBadge
-                :color="invoiceStatusColors[invoiceForm.status ?? ''] ?? 'neutral'"
-                variant="solid"
-                size="md"
-                class="capitalize shrink-0"
-              >{{ (invoiceForm.status ?? 'processing').replace('_', ' ') }}</UBadge>
-              <span class="rounded-lg bg-slate-800 px-3 py-1 text-sm font-bold text-white tracking-wide shrink-0">
-                ${{ (invoiceForm.subtotal ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 }) }}
-              </span>
-            </div>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showInvoiceModal = false" />
-          </div>
-          <div class="flex-1 overflow-y-auto px-6 py-5">
-            <div class="grid grid-cols-2 gap-x-5 gap-y-4">
-              <UFormField label="Invoice No" required>
-                <UInput v-model="invoiceForm.invoice_no" placeholder="e.g. INV-2025-001" class="w-full" />
-              </UFormField>
-              <UFormField label="Invoice Date">
-                <UInput v-model="invoiceForm.invoice_date" type="date" class="w-full" />
-              </UFormField>
-              <UFormField label="Job Date">
-                <UInput v-model="invoiceForm.job_date" type="date" class="w-full" />
-              </UFormField>
-              <UFormField label="Received Date">
-                <UInput v-model="invoiceForm.rec_date" type="date" class="w-full" />
-              </UFormField>
-              <UFormField label="Supplier">
-                <USelect v-model="invoiceForm.supplier_id" :items="supplierOptions" placeholder="Select supplier" class="w-full" />
-              </UFormField>
-              <UFormField label="Asset">
-                <USelect v-model="invoiceForm.asset_id" :items="assetOptions" placeholder="Select asset" class="w-full" />
-              </UFormField>
-              <UFormField label="Location">
-                <USelect v-model="invoiceForm.location_id" :items="locationOptions" placeholder="Select location" class="w-full" />
-              </UFormField>
-              <UFormField label="PO No">
-                <USelect v-model="invoiceForm.po_no" :items="poOptions" placeholder="Select PO" searchable searchable-placeholder="Type PO number…" class="w-full" />
-              </UFormField>
-              <UFormField label="Work Order ID">
-                <USelect v-model="invoiceForm.work_order_id" :items="workOrderOptions" placeholder="Select work order" searchable searchable-placeholder="Type WO number…" class="w-full" />
-              </UFormField>
-              <UFormField label="Budget Line (GL Code)" class="col-span-2">
-                <USelect v-model="invoiceForm.cost_centre_id" :items="costCentreOptions" placeholder="Select budget line" class="w-full" />
-                <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">Which cost centre this invoice's spend counts against. Prefilled from the PO when one is selected, but can be overridden or set directly for invoices with no PO.</p>
-              </UFormField>
-              <UFormField label="Invoice Type">
-                <USelect v-model="invoiceForm.invoice_type" :items="invoiceTypeOptions" class="w-full" />
-              </UFormField>
-              <UFormField label="Status">
-                <USelect v-model="invoiceForm.status" :items="invoiceStatusOptions" class="w-full" />
-              </UFormField>
-              <UFormField label="Subtotal" required>
-                <UInput v-model.number="invoiceForm.subtotal" type="number" step="0.01" class="w-full">
-                  <template #leading><span class="text-slate-400 dark:text-slate-500 text-sm select-none">$</span></template>
-                </UInput>
-              </UFormField>
-              <UFormField label="Tax Certificate">
-                <UCheckbox v-model="invoiceForm.tax_cert" label="Tax certificate available" />
-              </UFormField>
-              <UFormField label="Description" class="col-span-2">
-                <UTextarea v-model="invoiceForm.description" :rows="3" class="w-full" />
-              </UFormField>
-            </div>
-            <UAlert v-if="invoiceError" color="error" variant="soft" :description="invoiceError" class="mt-4" />
-          </div>
-          <div class="flex shrink-0 justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showInvoiceModal = false">Cancel</UButton>
-            <UButton :loading="savingInvoice" @click="saveInvoice">{{ invoiceEditing ? "Save Changes" : "Create Invoice" }}</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Budget Modal -->
-    <UModal v-model:open="showBudgetModal">
-      <template #content>
-        <div class="flex max-h-[90vh] w-full max-w-lg flex-col rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex shrink-0 items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ budgetEditing ? "Edit Budget Entry" : "New Budget Entry" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showBudgetModal = false" />
-          </div>
-          <div class="flex-1 overflow-y-auto px-6 py-5">
-            <div class="grid grid-cols-2 gap-x-5 gap-y-4">
-              <UFormField label="GL Code" required>
-                <USelect v-model="budgetForm.gl_code" :items="costCentreOptions" placeholder="Select GL code" class="w-full" />
-              </UFormField>
-              <UFormField label="Financial Year">
-                <UInput :model-value="budgetForm.month && /^\d{4}-\d{2}$/.test(String(budgetForm.month)) ? monthToFY(String(budgetForm.month)) : (budgetForm.financial_year ?? '')" disabled class="w-full" />
-              </UFormField>
-              <UFormField label="Month" required>
-                <UInput v-model="budgetForm.month" type="month" class="w-full" />
-              </UFormField>
-              <UFormField label="Amount" required>
-                <UInput v-model.number="budgetForm.amount" type="number" step="0.01" class="w-full">
-                  <template #leading><span class="text-slate-400 dark:text-slate-500 text-sm select-none">$</span></template>
-                </UInput>
-              </UFormField>
-              <UFormField label="Notes" class="col-span-2">
-                <UTextarea v-model="budgetForm.notes" :rows="2" class="w-full" />
-              </UFormField>
-            </div>
-            <UAlert v-if="budgetError" color="error" variant="soft" :description="budgetError" class="mt-4" />
-          </div>
-          <div class="flex shrink-0 justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showBudgetModal = false">Cancel</UButton>
-            <UButton :loading="savingBudget" @click="saveBudgetEntry">{{ budgetEditing ? "Save Changes" : "Create Entry" }}</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Delete modals -->
-    <UModal v-model:open="showDeletePOModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Purchase Order</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete PO <strong>{{ deletePOTarget?.po_no }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deletePOTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingPO" @click="confirmDeletePO">Delete</UButton>
-            </div>
-          </template>
-        </UCard>
-      </template>
-    </UModal>
-
-    <UModal v-model:open="showDeleteInvoiceModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Invoice</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete invoice <strong>{{ deleteInvoiceTarget?.invoice_no }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteInvoiceTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingInvoice" @click="confirmDeleteInvoice">Delete</UButton>
-            </div>
-          </template>
-        </UCard>
-      </template>
-    </UModal>
-
-    <UModal v-model:open="showDeleteBudgetModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Budget Entry</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete budget entry for <strong>{{ deleteBudgetTarget?.month }} {{ deleteBudgetTarget?.financial_year }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteBudgetTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingBudget" @click="confirmDeleteBudget">Delete</UButton>
-            </div>
-          </template>
-        </UCard>
-      </template>
-    </UModal>
+    <BudgetModal v-model:open="showBudget" :gl-code="budgetGl" :fy-end="fy" @saved="refreshBudgets()" />
+    <WorkOrderModal v-model:open="showWo" :work-order-id="woId" />
+    <PoModal
+      v-model:open="showPo" :po-no="poNo"
+      @saved="onFinanceSaved" @deleted="onFinanceSaved"
+      @open-invoice="(id) => handOff(() => openInvoice(id))"
+      @new-invoice="(pre) => handOff(() => openInvoice(null, pre))"
+    />
+    <InvoiceModal
+      v-if="invoiceMounted"
+      v-model:open="showInvoice" :invoice-id="invoiceId" :prefill="invoicePrefill"
+      @saved="onFinanceSaved" @deleted="onFinanceSaved"
+      @open-po="(no) => handOff(() => openPo(no))"
+      @open-work-order="(id) => handOff(() => openWo(id))"
+    />
   </div>
 </template>
