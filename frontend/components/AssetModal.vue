@@ -288,6 +288,7 @@ const subStatusOptions = computed(() => [
 function startEdit() {
   form.value = { ...original.value }
   editError.value = null
+  triedSave.value = false
   confirmingDelete.value = false
   editing.value = true
 }
@@ -321,8 +322,31 @@ function setStatus(s: string) {
   form.value.sub_status = null as unknown as undefined
 }
 
+const triedSave = ref(false)
+const manufacturerMissing = computed(() => triedSave.value && !form.value.manufacturer?.trim())
+const editErrorEl = ref<HTMLElement | null>(null)
+
+function showEditError(msg: string) {
+  editError.value = msg
+  nextTick(() => editErrorEl.value?.scrollIntoView({ behavior: "smooth", block: "nearest" }))
+}
+
+function saveErrorMessage(e: unknown) {
+  const err = e as { statusCode?: number; data?: { detail?: unknown } }
+  const detail = err.data?.detail
+  if (typeof detail === "string") return detail
+  if (Array.isArray(detail)) return detail.map((d: { msg?: string }) => d.msg).filter(Boolean).join(" ") || "Some details aren't valid. Check the fields and try again."
+  if (err.statusCode === 401 || err.statusCode === 403) return "Only an admin can change asset details."
+  return "The server couldn't save these changes. Check the required fields and try again."
+}
+
 async function saveEdit() {
   if (!props.assetId) return
+  triedSave.value = true
+  if (!form.value.manufacturer?.trim()) {
+    showEditError("Add the manufacturer. The asset can't be saved without one.")
+    return
+  }
   savingEdit.value = true
   editError.value = null
   try {
@@ -332,7 +356,7 @@ async function saveEdit() {
     editing.value = false
     emit("saved", saved)
   } catch (e: unknown) {
-    editError.value = (e as { message?: string }).message ?? "Your changes couldn't be saved. Try again."
+    showEditError(saveErrorMessage(e))
   } finally {
     savingEdit.value = false
   }
@@ -434,7 +458,7 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
                 <UFormField label="Type">
                   <USelect v-model="form.category" :items="categoryOptions" class="w-full" />
                 </UFormField>
-                <UFormField label="Manufacturer" required>
+                <UFormField label="Manufacturer" required :error="manufacturerMissing ? 'Required' : undefined">
                   <UInput v-model="form.manufacturer" class="w-full" />
                 </UFormField>
                 <UFormField label="Model number">
@@ -457,7 +481,9 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
                 </UFormField>
               </div>
               <p class="mt-4 text-xs text-ink-2">Asset ID {{ original.asset_id }} can't be changed.</p>
-              <UAlert v-if="editError" color="error" variant="soft" :description="editError" class="mt-4" />
+              <div v-if="editError" ref="editErrorEl" class="mt-4">
+                <UAlert color="error" variant="soft" :description="editError" />
+              </div>
             </div>
             <footer v-if="confirmingDelete" class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-rule bg-down/10 px-5 py-3">
               <p class="text-sm">Delete {{ original.asset_id }}? Its record can't be recovered.</p>

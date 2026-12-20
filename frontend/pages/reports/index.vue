@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { WorkOrder, Downtime, Issue, AssetPM, Asset, AssetModel, AssetShiftHistory, Budget, Invoice, Location, ReportFieldMeta, ReportFilter, ReportFilterOp, CustomReportResponse } from "~/types"
+import type { WorkOrder, Downtime, DowntimeFactor, Issue, AssetPM, Asset, AssetModel, Budget, Invoice, Location, ReportFieldMeta, ReportFilter, ReportFilterOp, CustomReportResponse } from "~/types"
 import type { CommodityRate } from "~/composables/useCommodityRates"
 
 interface MonthlyMetrics {
@@ -15,7 +15,6 @@ interface MonthlyMetrics {
 
 // Mirrors utils/prod_metrics.availability: planned downtime comes out of scheduled
 // hours (it's neither a failure nor available time); dt is unplanned hours only.
-type MonthlyDowntimeSplit = Record<string, { unplanned: number; planned: number }>
 function availabilityPct(scheduled: number, dt: number, planned = 0): number {
   if (!scheduled) return 100
   const net = scheduled - planned
@@ -23,20 +22,29 @@ function availabilityPct(scheduled: number, dt: number, planned = 0): number {
   return Math.max(0, ((net - dt) / net) * 100)
 }
 
+const route = useRoute()
+const router = useRouter()
 const { get } = useApi()
 const colorMode = useColorMode()
-const chartTheme = computed(() => ({ mode: colorMode.value === "dark" ? "dark" as const : "light" as const }))
-const chartGridColor = computed(() => colorMode.value === "dark" ? "#1e293b" : "#f1f5f9")
+const isDark = computed(() => colorMode.value === "dark")
+const chartTheme = computed(() => ({ mode: isDark.value ? "dark" as const : "light" as const }))
+const ink = computed(() => (isDark.value ? "#E4E8E2" : "#1E2A2F"))
+const ink2 = computed(() => (isDark.value ? "#9AA6A0" : "#56646A"))
+const rule = computed(() => (isDark.value ? "#313B3F" : "#C9CFC6"))
+const plan = computed(() => (isDark.value ? "#7393C7" : "#3B5B8E"))
 const { getAll: getCommodityRates } = useCommodityRates()
 const { getPOs, getCostCentres } = useFinance()
 const { getAll: getSuppliers } = useSuppliers()
+const { getFactors, getFactorTypes } = useDowntime()
 const { getMetadata: getReportBuilderMetadata, runReport: runBuilderQuery } = useReportBuilder()
 
 // ── Data fetches ───────────────────────────────────────────────
 const { data: allAssets }          = useAsyncData("rpt-assets",            () => get<Asset[]>("/assets"))
 const { data: assetModels }        = useAsyncData("rpt-asset-models",      () => get<AssetModel[]>("/asset-models"))
 const { data: downtimes }          = useAsyncData("rpt-downtimes",         () => get<Downtime[]>("/downtimes"))
-const { data: workOrders }         = useAsyncData("rpt-wos",               () => get<WorkOrder[]>("/work-orders"))
+const { data: splitSegs }          = useAsyncData("rpt-downtime-split",    () => get<DowntimeSplitSeg[]>("/downtimes/monthly-split"))
+const { data: factors }            = useAsyncData("rpt-downtime-factors",  () => getFactors().catch(() => [] as DowntimeFactor[]))
+const { data: factorTypes }        = useAsyncData("rpt-factor-types",      () => getFactorTypes().catch(() => []))
 const { data: budgets }            = useAsyncData("rpt-budgets",           () => get<Budget[]>("/budgets"))
 const { data: invoices }           = useAsyncData("rpt-invoices",          () => get<Invoice[]>("/invoices"))
 const { data: purchaseOrders }     = useAsyncData("rpt-pos",               () => getPOs())
@@ -44,12 +52,21 @@ const { data: costCentres }        = useAsyncData("rpt-cost-centres",      () =>
 const { data: suppliers }          = useAsyncData("rpt-suppliers",         () => getSuppliers())
 const { data: monthlyMetricsData } = useAsyncData("rpt-monthly-metrics",   () => get<MonthlyMetrics[]>("/downtimes/monthly-metrics?months=12"))
 const { data: commodityRates }     = await useAsyncData("rpt-commodity-rates", () => getCommodityRates())
-const { data: holidays }           = useAsyncData("rpt-holidays",          () => get<{ holiday_date: string }[]>("/holidays"))
 const { data: locations }          = useAsyncData("rpt-locations",         () => get<Location[]>("/depots"))
 const { data: downtimeCauses }     = useAsyncData("rpt-downtime-causes",   () => get<{ cause_id: number; name: string }[]>("/downtime-causes"))
 const { data: reportMetadata }     = useAsyncData("rpt-builder-metadata",  () => getReportBuilderMetadata())
 
-// ── Timeline filter ────────────────────────────────────────────
+// ── Tabs (kept in the URL so a review can be linked) ───────────
+type ReportTab = "review" | "budget" | "downloads"
+const tabs: { value: ReportTab; label: string }[] = [
+  { value: "review", label: "Month review" },
+  { value: "budget", label: "Budget year" },
+  { value: "downloads", label: "Downloads" },
+]
+const activeReportTab = ref<ReportTab>(tabs.some((t) => t.value === route.query.tab) ? (route.query.tab as ReportTab) : "review")
+watch(activeReportTab, (t) => router.replace({ query: { ...route.query, tab: t === "review" ? undefined : t } }))
+
+// ── Download date range ────────────────────────────────────────
 const timelineOptions = [
   { label: "Last 7 days",   value: 7 },
   { label: "Last 30 days",  value: 30 },
@@ -59,17 +76,17 @@ const timelineOptions = [
   { label: "All time",      value: 0 },
 ]
 const selectedDays = ref(30)
+// Set while a month review link downloads the data for exactly that month.
+const rangeOverride = ref<{ from: Date; to: Date } | null>(null)
 
 const dateRange = computed(() => {
+  if (rangeOverride.value) return rangeOverride.value
   const to = new Date()
   if (!selectedDays.value) return { from: null, to }
   const from = new Date()
   from.setDate(to.getDate() - selectedDays.value)
   return { from, to }
 })
-const selectedLabel = computed(
-  () => timelineOptions.find((o) => o.value === selectedDays.value)?.label ?? "Custom"
-)
 
 function inRange(dateStr: string | undefined | null, from: Date | null, to: Date) {
   if (!dateStr) return !from
@@ -81,24 +98,6 @@ function inRange(dateStr: string | undefined | null, from: Date | null, to: Date
 
 // Older invoices predate the invoice_date column, so fall back to received/job date.
 const invoiceDate = (i: Invoice) => i.invoice_date ?? i.rec_date ?? i.job_date
-
-// ── Filtered data ──────────────────────────────────────────────
-const filteredDowntimes = computed(() => {
-  const { from, to } = dateRange.value
-  return (downtimes.value ?? []).filter((d) => inRange(d.start_date ?? d.log_date, from, to))
-})
-const filteredWorkOrders = computed(() => {
-  const { from, to } = dateRange.value
-  return (workOrders.value ?? []).filter((w) => inRange(w.issue_date, from, to))
-})
-const filteredBudgets  = computed(() => {
-  const { from, to } = dateRange.value
-  return (budgets.value ?? []).filter((b) => inRange(b.month, from, to))
-})
-const filteredInvoices = computed(() => {
-  const { from, to } = dateRange.value
-  return (invoices.value ?? []).filter((i) => inRange(invoiceDate(i), from, to))
-})
 
 // ── Baler lookup: downtime.asset_id → asset.model_no → model specs ──
 const assetModelNoMap = computed(() => {
@@ -138,141 +137,234 @@ function calcBales(events: Downtime[]) {
   return { bales: Math.round(bales), weight, value }
 }
 
-const balesStats   = computed(() => calcBales(filteredDowntimes.value))
-
-const currentMonthMetrics = computed(() => {
-  const m = monthlyMetricsData.value ?? []
-  return m[m.length - 1] ?? null
-})
-const prevMonthMetrics = computed(() => {
-  const m = monthlyMetricsData.value ?? []
-  return m[m.length - 2] ?? null
-})
-const totalDowntimeHrs = computed(() => currentMonthMetrics.value?.downtime_hours ?? 0)
-const pmCost        = computed(() => filteredWorkOrders.value.filter((w) => w.typ === "preventative").reduce((s, w) => s + (w.actual_cost ?? 0), 0))
-const correctiveCost = computed(() => filteredWorkOrders.value.filter((w) => w.typ === "corrective").reduce((s, w) => s + (w.actual_cost ?? 0), 0))
-const totalBudget   = computed(() => filteredBudgets.value.reduce((s, b) => s + b.amount, 0))
-const totalActual   = computed(() => filteredInvoices.value.reduce((s, i) => s + i.subtotal, 0))
-const budgetVariance = computed(() => totalBudget.value - totalActual.value)
-
-// ── Sparkline monthly data (last 6 months, independent of filter) ──
-const last6 = (() => {
-  const now = new Date()
-  return Array.from({ length: 6 }, (_, i) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1)
-    return { year: d.getFullYear(), month: d.getMonth() }
-  })
-})()
-
-function monthlyDowntime() {
-  const metricsMap = new Map((monthlyMetricsData.value ?? []).map((m) => [m.month, m.downtime_hours]))
-  return last6.map(({ year, month }) => {
-    const key = `${year}-${String(month + 1).padStart(2, "0")}`
-    return +(metricsMap.get(key) ?? 0).toFixed(1)
-  })
-}
-function monthlyBales() {
-  return last6.map(({ year, month }) => {
-    const evts = (downtimes.value ?? []).filter((d) => { const dt = new Date(d.start_date ?? d.log_date ?? ""); return dt.getFullYear() === year && dt.getMonth() === month })
-    return calcBales(evts).bales
-  })
-}
-function monthlyMaintCost() {
-  return last6.map(({ year, month }) =>
-    (workOrders.value ?? [])
-      .filter((w) => { const dt = new Date(w.issue_date ?? ""); return dt.getFullYear() === year && dt.getMonth() === month && (w.typ === "preventative" || w.typ === "corrective") })
-      .reduce((s, w) => s + (w.actual_cost ?? 0), 0)
-  )
-}
-function monthlyBudgetUtil() {
-  return last6.map(({ year, month }) => {
-    const bud = (budgets.value ?? []).filter((b) => { const d = new Date(b.month); return d.getFullYear() === year && d.getMonth() === month }).reduce((s, b) => s + b.amount, 0)
-    const act = (invoices.value ?? []).filter((i) => { const ds = invoiceDate(i); if (!ds) return false; const d = new Date(ds); return d.getFullYear() === year && d.getMonth() === month }).reduce((s, i) => s + i.subtotal, 0)
-    return bud ? +Math.min((act / bud) * 100, 200).toFixed(1) : 0
-  })
-}
-
-function trendVsLastMonth(data: number[]) {
-  const curr = data[data.length - 1] ?? 0
-  const prev = data[data.length - 2] ?? 0
-  if (!prev) return { pct: "—", up: false }
-  const pct = ((curr - prev) / prev) * 100
-  return { pct: Math.abs(pct).toFixed(1), up: pct > 0 }
-}
-
-const kpiCards = computed(() => {
-  const downData = monthlyDowntime()
-  const baleData = monthlyBales()
-  const maintData = monthlyMaintCost()
-  const utilData = monthlyBudgetUtil()
-  return [
-    {
-      id: "downtime",
-      label: "Unplanned Downtime (this month)",
-      value: totalDowntimeHrs.value.toFixed(1),
-      suffix: "h",
-      note: prevMonthMetrics.value ? `Last month: ${prevMonthMetrics.value.downtime_hours.toFixed(1)}h` : undefined,
-      sparkData: downData,
-      color: "#ef4444",
-      trend: trendVsLastMonth(downData),
-      higherIsBetter: false,
-    },
-    {
-      id: "bales",
-      label: "Bales Lost",
-      value: balesStats.value.bales.toLocaleString(),
-      suffix: "",
-      note: fmtCurrency(balesStats.value.value) + " est.",
-      sparkData: baleData,
-      color: "#f97316",
-      trend: trendVsLastMonth(baleData),
-      higherIsBetter: false,
-    },
-    {
-      id: "maint",
-      label: "Maintenance Spend",
-      value: fmtCurrency(pmCost.value + correctiveCost.value),
-      suffix: "",
-      note: `PM ${fmtCurrency(pmCost.value)} · COR ${fmtCurrency(correctiveCost.value)}`,
-      sparkData: maintData,
-      color: "#8b5cf6",
-      trend: trendVsLastMonth(maintData),
-      higherIsBetter: false,
-    },
-    {
-      id: "budget",
-      label: "Budget Utilisation",
-      value: totalBudget.value ? ((totalActual.value / totalBudget.value) * 100).toFixed(1) + "%" : "—",
-      suffix: "",
-      note: (budgetVariance.value >= 0 ? "Under " : "Over ") + fmtCurrency(Math.abs(budgetVariance.value)),
-      sparkData: utilData,
-      color: budgetVariance.value >= 0 ? "#22c55e" : "#ef4444",
-      trend: trendVsLastMonth(utilData),
-      higherIsBetter: false,
-    },
-  ]
-})
-
-function sparkOpts(color: string) {
-  return {
-    chart: { type: "line", sparkline: { enabled: true }, animations: { enabled: false }, background: "transparent" },
-    stroke: { width: 2, curve: "smooth" },
-    colors: [color],
-    tooltip: { enabled: false },
-  }
-}
-
 // ── Formatters ─────────────────────────────────────────────────
 function fmtCurrency(n: number) {
   if (Math.abs(n) >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`
   if (Math.abs(n) >= 1_000) return `$${(n / 1_000).toFixed(1)}k`
   return `$${n.toFixed(0)}`
 }
+/** Hours for running text: one decimal under 10, whole hours above. */
+const hrs = (n: number) => (n >= 9.95 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, ""))
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 
-// ── Report search & filter ─────────────────────────────────────
-const searchQuery      = ref("")
-const categoryFilter   = ref<string | null>(null)
+// ═══════════════════════════════════════════════════════════════
+// Month review
+// Every figure counts hours lost inside the month (stoppages that cross a month
+// boundary are split by production hours), the same way the dashboard and the
+// monthly metrics do, so the pages agree.
+// ═══════════════════════════════════════════════════════════════
+const AVAILABILITY_TARGET = 90
+const today = new Date()
+const ymKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+const keyToDate = (key: string) => { const [y, m] = key.split("-").map(Number); return new Date(y, m - 1, 1) }
+const shiftKey = (key: string, by: number) => { const d = keyToDate(key); return ymKey(new Date(d.getFullYear(), d.getMonth() + by, 1)) }
+const monthName = (key: string) => keyToDate(key).toLocaleDateString("default", { month: "long" })
+const monthShort = (key: string) => keyToDate(key).toLocaleDateString("default", { month: "short" })
+const thisMonthKey = ymKey(today)
+const trendKeys = Array.from({ length: 12 }, (_, i) => shiftKey(thisMonthKey, i - 11))
 
+const reviewMonth = ref(trendKeys.includes(String(route.query.month)) ? String(route.query.month) : thisMonthKey)
+watch(reviewMonth, (m) => router.replace({ query: { ...route.query, month: m === thisMonthKey ? undefined : m } }))
+const reviewMonthOptions = [...trendKeys].reverse().map((k) => ({
+  label: keyToDate(k).toLocaleDateString("default", { month: "long", year: "numeric" }),
+  value: k,
+}))
+const reviewSite = ref<number | null>(null)
+const siteOptions = computed(() => [
+  { label: "All sites", value: null as number | null },
+  ...[...(locations.value ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map((l) => ({ label: l.name, value: l.location_id as number | null })),
+])
+const siteName = computed(() => (locations.value ?? []).find((l) => l.location_id === reviewSite.value)?.name ?? "")
+
+const assetsById = computed(() => new Map((allAssets.value ?? []).map((a) => [a.asset_id, a])))
+const downtimeById = computed(() => new Map((downtimes.value ?? []).map((d) => [d.downtime_id, d])))
+const causeNameById = computed(() => new Map((downtimeCauses.value ?? []).map((c) => [c.cause_id, c.name])))
+const factorTypeName = computed(() => new Map((factorTypes.value ?? []).map((t) => [t.factor_type_id, t.name])))
+const factorsByDowntime = computed(() => {
+  const m = new Map<number, DowntimeFactor[]>()
+  for (const f of factors.value ?? []) {
+    if (!m.has(f.downtime_id)) m.set(f.downtime_id, [])
+    m.get(f.downtime_id)!.push(f)
+  }
+  return m
+})
+const assetName = (id: string | null | undefined) => {
+  const a = assetsById.value.get(id ?? "")
+  return a ? a.alias || a.asset_id : id ?? "No asset"
+}
+const inSite = (assetId: string | null | undefined) =>
+  reviewSite.value == null || assetsById.value.get(assetId ?? "")?.location_id === reviewSite.value
+
+const unplannedSegs = computed(() => (splitSegs.value ?? []).filter((s) => !s.planned && inSite(s.asset_id)))
+const segsIn = (key: string) => unplannedSegs.value.filter((s) => s.month === key)
+const sumHours = (segs: DowntimeSplitSeg[]) => segs.reduce((s, x) => s + x.hours, 0)
+const stopsStartedIn = (key: string) =>
+  (downtimes.value ?? []).filter((d) => !d.planned && (d.start_date ?? "").startsWith(key) && inSite(d.asset_id)).length
+
+const trend = computed(() => trendKeys.map((key) => {
+  const hours = sumHours(segsIn(key))
+  const stops = stopsStartedIn(key)
+  return { key, hours, stops }
+}))
+const trendMax = computed(() => Math.max(1, ...trend.value.map((t) => t.hours)))
+
+const shortDay = (v?: string | null) => {
+  if (!v) return ""
+  const [y, m, d] = v.slice(0, 10).split("-").map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString("default", { month: "short", day: "numeric" })
+}
+
+type BarRow = { key: string; label: string; hours: number; tone: "down" | "attn" | "muted"; assetId?: string }
+
+const review = computed(() => {
+  const key = reviewMonth.value
+  const segs = segsIn(key)
+  const total = sumHours(segs)
+  const prevTotal = sumHours(segsIn(shiftKey(key, -1)))
+
+  // Which machines
+  const byAsset = new Map<string, number>()
+  for (const s of segs) byAsset.set(s.asset_id ?? "", (byAsset.get(s.asset_id ?? "") ?? 0) + s.hours)
+  const assetRows = [...byAsset.entries()].sort((a, b) => b[1] - a[1])
+  const machines: BarRow[] = assetRows.slice(0, 4).map(([id, h]) => ({ key: id, label: assetName(id), hours: h, tone: "down", assetId: id || undefined }))
+  if (assetRows.length > 4) {
+    const rest = assetRows.slice(4)
+    machines.push({ key: "others", label: `${rest.length} others`, hours: rest.reduce((s, [, h]) => s + h, 0), tone: "muted" })
+  }
+
+  // Why they stopped
+  const byCause = new Map<string, number>()
+  for (const s of segs) {
+    const d = downtimeById.value.get(s.downtime_id)
+    const name = d?.cause_id ? (causeNameById.value.get(d.cause_id) ?? "Other") : ""
+    byCause.set(name, (byCause.get(name) ?? 0) + s.hours)
+  }
+  const causeRows = [...byCause.entries()].sort((a, b) => b[1] - a[1])
+  const causes: BarRow[] = causeRows.slice(0, 4).map(([name, h]) => ({ key: name || "none", label: name || "No cause yet", hours: h, tone: name ? "down" : "attn" }))
+  if (causeRows.length > 4) {
+    const rest = causeRows.slice(4)
+    causes.push({ key: "others", label: `${rest.length} other causes`, hours: rest.reduce((s, [, h]) => s + h, 0), tone: "muted" })
+  }
+
+  // Repair or waiting: a stoppage's recorded delays, never more than the stoppage
+  // itself, shared out over its months in proportion to the hours in each.
+  let waiting = 0
+  const byReason = new Map<string, number>()
+  for (const s of segs) {
+    const d = downtimeById.value.get(s.downtime_id)
+    const fs = factorsByDowntime.value.get(s.downtime_id) ?? []
+    const raw = fs.reduce((sum, f) => sum + (f.delay_hours ?? 0), 0)
+    const full = d?.downtime_hours ?? 0
+    if (!raw || !full) continue
+    const segWaiting = s.hours * (Math.min(raw, full) / full)
+    waiting += segWaiting
+    for (const f of fs) {
+      const name = factorTypeName.value.get(f.factor_type_id) ?? "other delays"
+      byReason.set(name, (byReason.get(name) ?? 0) + segWaiting * ((f.delay_hours ?? 0) / raw))
+    }
+  }
+  waiting = Math.min(waiting, total)
+  const topReason = [...byReason.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+
+  // The single stoppage that cost the most time this month
+  let biggest: { seg: DowntimeSplitSeg; d?: Downtime } | null = null
+  for (const s of segs) if (!biggest || s.hours > biggest.seg.hours) biggest = { seg: s, d: downtimeById.value.get(s.downtime_id) }
+
+  // Bales not made (balers with known bale time and weight), at the rate on the day it stopped
+  let bales = 0, value = 0
+  for (const s of segs) {
+    const model = s.asset_id ? assetModelNoMap.value[s.asset_id] : null
+    const specs = model ? modelSpecMap.value[model] : null
+    if (!specs) continue
+    const lost = s.hours * (60 / specs.bale_time)
+    bales += lost
+    value += lost * specs.bale_weight * rateAtDate(s.start_date)
+  }
+
+  const metrics = reviewSite.value == null ? (monthlyMetricsData.value ?? []).find((m) => m.month === key) : undefined
+
+  return {
+    key, total, prevTotal, machines, causes, waiting, repair: Math.max(0, total - waiting), topReason, biggest,
+    bales: Math.round(bales), value, availability: metrics?.availability ?? null, stops: stopsStartedIn(key),
+  }
+})
+
+const reviewHeadline = computed(() => {
+  const r = review.value
+  const where = reviewSite.value == null ? "" : ` at ${siteName.value}`
+  const lead = `${monthName(r.key)}${r.key === thisMonthKey ? " so far" : ""}${where}`
+  if (r.total < 0.05) return `${lead}: no time lost to unplanned stops.`
+  const prev = monthName(shiftKey(r.key, -1))
+  let cmp = ""
+  if (r.prevTotal < 0.05) cmp = `, after none in ${prev}`
+  else {
+    const ratio = r.total / r.prevTotal
+    cmp = ratio >= 3 ? `, ${Math.floor(ratio)} times ${prev}`
+      : ratio >= 2 ? `, more than double ${prev}`
+      : ratio >= 1.15 ? `, up from ${hrs(r.prevTotal)} h in ${prev}`
+      : ratio <= 0.5 ? `, less than half of ${prev}`
+      : ratio <= 0.87 ? `, down from ${hrs(r.prevTotal)} h in ${prev}`
+      : `, about the same as ${prev}`
+  }
+  return `${lead}: ${r.total.toFixed(1)} h lost to unplanned stops${cmp}.`
+})
+
+const reviewSubline = computed(() => {
+  const r = review.value
+  const parts: string[] = []
+  const b = r.biggest
+  if (b && r.total > 0 && b.seg.hours >= r.total * 0.3 && review.value.machines.length > 1) {
+    const d = b.d
+    const span = !d ? "" : !d.end_date ? `, stopped since ${shortDay(d.start_date)}` : d.end_date.slice(0, 10) === d.start_date?.slice(0, 10) ? `, ${shortDay(d.start_date)}` : `, ${shortDay(d.start_date)} to ${shortDay(d.end_date)}`
+    parts.push(`One stoppage on ${assetName(b.seg.asset_id)}${span}, accounts for ${hrs(b.seg.hours)} h.`)
+  }
+  if (r.bales > 0) parts.push(`About ${r.bales.toLocaleString()} ${plural(r.bales, "bale", "bales")} not made${r.value >= 1 ? `, worth about $${(r.value >= 1000 ? Math.round(r.value / 100) * 100 : Math.round(r.value)).toLocaleString()}` : ""}.`)
+  if (r.availability != null) parts.push(`Availability ${r.availability.toFixed(1)}% against a ${AVAILABILITY_TARGET}% target.`)
+  return parts.join(" ")
+})
+const availabilityBelowTarget = computed(() => review.value.availability != null && review.value.availability < AVAILABILITY_TARGET)
+
+const barWidth = (rows: BarRow[], h: number) => `${Math.max(2, (h / Math.max(...rows.map((r) => r.hours), 1)) * 100)}%`
+const barTone: Record<BarRow["tone"], string> = { down: "bg-down", attn: "bg-attn", muted: "bg-ink-2/40" }
+
+const trendSentence = computed(() => {
+  const t = trend.value
+  const avg = (arr: typeof t) => { const s = arr.reduce((a, x) => a + x.stops, 0); return s ? arr.reduce((a, x) => a + x.hours, 0) / s : null }
+  const earlier = t.slice(6, 9), recent = t.slice(9, 12)
+  const e = avg(earlier), r = avg(recent)
+  const range = (arr: typeof t) => `${monthShort(arr[0].key)} to ${monthShort(arr[arr.length - 1].key)}`
+  const parts: string[] = []
+  if (e != null && r != null) {
+    if (r < e * 0.85) parts.push(`Stops are getting shorter: ${hrs(e)} h each from ${range(earlier)}, ${hrs(r)} h from ${range(recent)}.`)
+    else if (r > e * 1.15) parts.push(`Stops are getting longer: ${hrs(e)} h each from ${range(earlier)}, ${hrs(r)} h from ${range(recent)}.`)
+    else parts.push(`Stops last about ${hrs(r)} h each, much as before.`)
+  }
+  const counts = t.map((x) => x.stops)
+  const lo = Math.min(...counts), hi = Math.max(...counts)
+  parts.push(lo === hi ? `${hi} ${plural(hi, "stoppage", "stoppages")} a month.` : `Between ${lo} and ${hi} stoppages a month.`)
+  return parts.join(" ")
+})
+
+// Asset record, opened from the machines list
+const openAssetId = ref<string | null>(null)
+const showAsset = ref(false)
+function openAsset(id?: string) {
+  if (!id) return
+  openAssetId.value = id
+  showAsset.value = true
+}
+
+// Download a report for exactly the month on screen
+async function downloadForMonth(id: string) {
+  const r = reports.find((x) => x.id === id)
+  if (!r) return
+  const [y, m] = reviewMonth.value.split("-").map(Number)
+  // Date-only strings parse as UTC midnight, so the month's bounds are in UTC too.
+  rangeOverride.value = { from: new Date(Date.UTC(y, m - 1, 1)), to: new Date(Date.UTC(y, m, 0, 23, 59, 59)) }
+  try { await r.download() } finally { rangeOverride.value = null }
+}
+
+// ── Downloads ──────────────────────────────────────────────────
 // ── CSV helpers ─────────────────────────────────────────────────
 function toCSV(headers: string[], rows: (string | number | boolean | null | undefined)[][]): string {
   const esc = (v: string | number | boolean | null | undefined) => `"${String(v ?? "").replace(/"/g, '""')}"`
@@ -357,23 +449,32 @@ interface DowntimeSplitSeg {
   hours: number
 }
 
+// A month-split segment belongs to a range when its month overlaps it, so a stoppage
+// that started before the range still counts for the hours that fall inside it.
+function segInRange(s: DowntimeSplitSeg, from: Date | null, to: Date) {
+  const [y, m] = s.month.split("-").map(Number)
+  const monthStart = new Date(Date.UTC(y, m - 1, 1))
+  const monthEnd = new Date(Date.UTC(y, m, 0, 23, 59, 59))
+  return (!from || monthEnd >= from) && monthStart <= to
+}
+
 async function downloadBalesLost() {
   const segs = await get<DowntimeSplitSeg[]>("/downtimes/monthly-split")
   const { from, to } = dateRange.value
-  const monthMap = new Map<string, Downtime[]>()
+  const monthMap = new Map<string, { unplanned: Downtime[]; planned: Downtime[] }>()
   for (const s of segs ?? []) {
-    if (!s.month || !inRange(s.start_date, from, to)) continue
-    if (!monthMap.has(s.month)) monthMap.set(s.month, [])
+    if (!s.month || !segInRange(s, from, to)) continue
+    if (!monthMap.has(s.month)) monthMap.set(s.month, { unplanned: [], planned: [] })
     // Pseudo-event: calcBales only reads asset_id, downtime_hours and start_date.
-    monthMap.get(s.month)!.push({ asset_id: s.asset_id, downtime_hours: s.hours, start_date: s.start_date } as Downtime)
+    monthMap.get(s.month)![s.planned ? "planned" : "unplanned"].push({ asset_id: s.asset_id, downtime_hours: s.hours, start_date: s.start_date } as Downtime)
   }
   const rows = [...monthMap.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, events]) => {
-      const { bales, weight, value } = calcBales(events)
-      return [month, bales, Math.round(weight), value.toFixed(2)]
+    .map(([month, ev]) => {
+      const u = calcBales(ev.unplanned), p = calcBales(ev.planned)
+      return [month, u.bales, Math.round(u.weight), u.value.toFixed(2), p.bales, Math.round(p.weight), p.value.toFixed(2)]
     })
-  triggerDownload(`bales-lost-${slugDate(to)}.csv`, toCSV(["Month", "Bales Lost", "Bale Weight Lost (lb)", "Value (USD)"], rows))
+  triggerDownload(`bales-lost-${slugDate(to)}.csv`, toCSV(["Month", "Bales Lost (unplanned)", "Bale Weight Lost (lb, unplanned)", "Value (USD, unplanned)", "Bales Lost (planned)", "Bale Weight Lost (lb, planned)", "Value (USD, planned)"], rows))
 }
 
 async function downloadBalerDowntimeDetail() {
@@ -390,7 +491,7 @@ async function downloadBalerDowntimeDetail() {
   )
 
   const rows = (segs ?? [])
-    .filter(s => s.asset_id && balerIds.has(s.asset_id) && inRange(s.start_date, from, to))
+    .filter(s => s.asset_id && balerIds.has(s.asset_id) && segInRange(s, from, to))
     .sort((a, b) =>
       (a.asset_id ?? "").localeCompare(b.asset_id ?? "")
       || (a.start_date ?? "").localeCompare(b.start_date ?? "")
@@ -410,6 +511,7 @@ async function downloadBalerDowntimeDetail() {
         s.start_time ?? "",
         s.end_date ?? "",
         s.end_time ?? "",
+        s.planned ? "Yes" : "No",
         s.hours,
         Math.round(balesLost),
         Math.round(weightLost),
@@ -420,7 +522,7 @@ async function downloadBalerDowntimeDetail() {
 
   triggerDownload(
     `baler-downtime-detail-${slugDate(to)}.csv`,
-    toCSV(["Downtime ID", "Asset ID", "Alias", "Month", "Start Date", "Start Time", "End Date", "End Time", "Downtime Hours", "Bales Lost", "Bale Weight Lost (lb)", "Rate ($/lb)", "Value Lost ($)"], rows)
+    toCSV(["Downtime ID", "Asset ID", "Alias", "Month", "Start Date", "Start Time", "End Date", "End Time", "Planned", "Downtime Hours", "Bales Lost", "Bale Weight Lost (lb)", "Rate ($/lb)", "Value Lost ($)"], rows)
   )
 }
 
@@ -687,52 +789,54 @@ async function openWeeklyReport() {
 }
 
 const downloading = ref<string | null>(null)
-const lastGenerated = reactive<Record<string, string>>({})
+const downloadError = ref<string | null>(null)
 function makeDownloader(id: string, fn: () => Promise<void>) {
-  return async () => { downloading.value = id; try { await fn(); lastGenerated[id] = new Date().toLocaleTimeString() } finally { downloading.value = null } }
+  return async () => {
+    downloading.value = id
+    downloadError.value = null
+    try { await fn() }
+    catch { downloadError.value = `${reports.find((r) => r.id === id)?.name ?? "That download"} couldn't be prepared. Try again.` }
+    finally { downloading.value = null }
+  }
 }
 
 interface ReportDef {
-  id: string; name: string; description: string
-  category: string; categoryColor: string; icon: string; dateNote: string
+  id: string; name: string; description: string; group: string; dateNote: string
   download: () => Promise<void>
 }
 
 const reports: ReportDef[] = [
-  { id: "work-orders",  name: "Work Orders Summary",            description: "All work orders with status, priority, cost and hours.",                      category: "Operations",  categoryColor: "info",    icon: "i-heroicons-clipboard-document-list",    dateNote: "By issue date",       download: makeDownloader("work-orders",  downloadWorkOrders) },
-  { id: "downtime",     name: "Downtime Log",                   description: "Downtime events with root cause, action and hours lost.",                     category: "Operations",  categoryColor: "info",    icon: "i-heroicons-exclamation-triangle",        dateNote: "By start date",       download: makeDownloader("downtime",     downloadDowntime) },
-  { id: "issues",       name: "Issues Log",                     description: "Reported issues with severity, status and resolution.",                       category: "Operations",  categoryColor: "info",    icon: "i-heroicons-flag",                        dateNote: "By reported date",    download: makeDownloader("issues",       downloadIssues) },
-  { id: "bales-lost",         name: "Bales Lost",                     description: "Monthly bales lost, bale weight lost and estimated value using historical commodity rates. Downtime spanning a month boundary is split across months by production hours.", category: "Operations",  categoryColor: "info",    icon: "i-heroicons-cube",                        dateNote: "Monthly aggregation", download: makeDownloader("bales-lost",         downloadBalesLost) },
-  { id: "baler-downtime-detail", name: "Baler Downtime Detail",          description: "Downtime log for balers, one row per baler per month: hours lost, bales lost, bale weight lost and commodity rate at time of event. Events spanning a month boundary are split across months by production hours.", category: "Operations",  categoryColor: "info",    icon: "i-heroicons-circle-stack",                dateNote: "By month, split across boundaries", download: makeDownloader("baler-downtime-detail", downloadBalerDowntimeDetail) },
-  { id: "reliability",  name: "Reliability Summary (MTTR/MTBF)", description: "Monthly MTTR and MTBF breakdown over the selected period.",                  category: "Reliability", categoryColor: "warning", icon: "i-heroicons-chart-bar",                   dateNote: "Monthly aggregation", download: makeDownloader("reliability",  downloadReliability) },
-  { id: "assets",       name: "Asset Inventory",                description: "Full asset register with status, ownership and location.",                    category: "Assets",      categoryColor: "success", icon: "i-heroicons-cube",           dateNote: "Current state",       download: makeDownloader("assets",       downloadAssets) },
-  { id: "pm-schedule",  name: "PM Schedule",                    description: "Preventative maintenance schedules with last and next service.",              category: "Maintenance", categoryColor: "neutral", icon: "i-heroicons-calendar-days",               dateNote: "By service dates",    download: makeDownloader("pm-schedule",  downloadPMSchedule) },
-  { id: "avail-by-cat", name: "Availability by Equipment Category", description: "Monthly availability % and downtime hours per equipment category (baler, forklift, etc.), plus a fleet-wide total that reconciles with the dashboard.", category: "Reliability", categoryColor: "warning", icon: "i-heroicons-table-cells", dateNote: "Monthly aggregation", download: makeDownloader("avail-by-cat", downloadAvailabilityByCategory) },
-  { id: "dt-by-cat",    name: "Downtime by Equipment Category", description: "Unplanned downtime hours and failure events aggregated by equipment category per month.", category: "Reliability", categoryColor: "warning", icon: "i-heroicons-squares-2x2",                 dateNote: "Monthly aggregation", download: makeDownloader("dt-by-cat",    downloadDowntimeByCategory) },
-  { id: "failure-drv",  name: "Failure Drivers",                description: "Downtime events and hours grouped by root cause, sorted by highest impact.",  category: "Reliability", categoryColor: "warning", icon: "i-heroicons-exclamation-circle",           dateNote: "By start date",       download: makeDownloader("failure-drv",  downloadFailureDrivers) },
-  { id: "delay-factors", name: "Downtime Delay Factors",         description: "Exacerbating factors that prolonged downtime beyond repair time (parts, supplier holds, approvals) with attributable delay hours and share of total delay.", category: "Reliability", categoryColor: "warning", icon: "i-heroicons-clock",                       dateNote: "By factor / downtime start month", download: makeDownloader("delay-factors", downloadDelayFactors) },
-  { id: "purchase-orders", name: "Purchase Orders",             description: "All purchase orders with supplier, cost centre and subtotal.",                category: "Finance",     categoryColor: "primary", icon: "i-heroicons-document-text",               dateNote: "By PO date",          download: makeDownloader("purchase-orders", downloadPurchaseOrders) },
-  { id: "po-balances",  name: "PO Balances",                    description: "Purchase order value, amount invoiced to date and remaining balance.",         category: "Finance",     categoryColor: "primary", icon: "i-heroicons-scale",                       dateNote: "By PO date",          download: makeDownloader("po-balances", downloadPOBalances) },
-  { id: "invoices",     name: "Invoices",                       description: "All invoices with supplier, PO/work order links, type and status.",           category: "Finance",     categoryColor: "primary", icon: "i-heroicons-banknotes",                    dateNote: "By invoice date",     download: makeDownloader("invoices", downloadInvoices) },
-  { id: "budgets",      name: "Budgets",                        description: "Budget entries by GL code, financial year and month.",                        category: "Finance",     categoryColor: "primary", icon: "i-heroicons-chart-pie",                    dateNote: "By budget month",     download: makeDownloader("budgets", downloadBudgets) },
-  { id: "budget-vs-actual", name: "Budget vs Actual by Cost Centre", description: "Budget, spend and variance for each GL line by month, with a total per line. Shared (-OPS) lines are labelled.", category: "Finance", categoryColor: "primary", icon: "i-heroicons-calculator", dateNote: "Monthly, by invoice date", download: makeDownloader("budget-vs-actual", downloadBudgetVsActual) },
+  { id: "downtime",     name: "Downtime log",                  group: "Stoppages and reliability", dateNote: "by start date",           description: "Every stoppage with cause, hours lost, root cause and corrective action.", download: makeDownloader("downtime", downloadDowntime) },
+  { id: "baler-downtime-detail", name: "Baler downtime detail", group: "Stoppages and reliability", dateNote: "by month",              description: "One row per baler per month: hours, bales and bale weight lost, at the commodity rate of the day.", download: makeDownloader("baler-downtime-detail", downloadBalerDowntimeDetail) },
+  { id: "bales-lost",   name: "Bales lost",                    group: "Stoppages and reliability", dateNote: "by month",                description: "Bales, weight and value lost each month, unplanned and planned stops apart. Stoppages that cross a month are split by production hours.", download: makeDownloader("bales-lost", downloadBalesLost) },
+  { id: "failure-drv",  name: "Failure drivers",               group: "Stoppages and reliability", dateNote: "by start date",           description: "Stoppages and hours grouped by cause, biggest first.", download: makeDownloader("failure-drv", downloadFailureDrivers) },
+  { id: "delay-factors", name: "Delay factors",                group: "Stoppages and reliability", dateNote: "by stoppage start month",  description: "What kept machines stopped beyond the repair itself: parts, contractors, approvals.", download: makeDownloader("delay-factors", downloadDelayFactors) },
+  { id: "reliability",  name: "Repair time and time between failures", group: "Stoppages and reliability", dateNote: "by month",     description: "MTTR and MTBF for each month.", download: makeDownloader("reliability", downloadReliability) },
+  { id: "avail-by-cat", name: "Availability by equipment type", group: "Stoppages and reliability", dateNote: "by month",              description: "Availability and downtime hours for balers, forklifts and the rest, with a fleet total that matches the dashboard.", download: makeDownloader("avail-by-cat", downloadAvailabilityByCategory) },
+  { id: "dt-by-cat",    name: "Downtime by equipment type",    group: "Stoppages and reliability", dateNote: "by month",                description: "Unplanned hours and stoppages for each equipment type.", download: makeDownloader("dt-by-cat", downloadDowntimeByCategory) },
+  { id: "work-orders",  name: "Work orders",                   group: "Work and assets",           dateNote: "by issue date",           description: "Status, priority, type, hours and cost.", download: makeDownloader("work-orders", downloadWorkOrders) },
+  { id: "issues",       name: "Issues",                        group: "Work and assets",           dateNote: "by reported date",        description: "Reported issues with severity, status and resolution.", download: makeDownloader("issues", downloadIssues) },
+  { id: "pm-schedule",  name: "PM schedule",                   group: "Work and assets",           dateNote: "by service date",         description: "Preventive maintenance plans with last and next service.", download: makeDownloader("pm-schedule", downloadPMSchedule) },
+  { id: "assets",       name: "Asset register",                group: "Work and assets",           dateNote: "as of today",             description: "Every asset with status, ownership and site.", download: makeDownloader("assets", downloadAssets) },
+  { id: "invoices",     name: "Invoices",                      group: "Spend",                     dateNote: "by invoice date",         description: "Supplier, PO and work order links, type and status.", download: makeDownloader("invoices", downloadInvoices) },
+  { id: "purchase-orders", name: "Purchase orders",            group: "Spend",                     dateNote: "by PO date",              description: "Supplier, cost centre and value.", download: makeDownloader("purchase-orders", downloadPurchaseOrders) },
+  { id: "po-balances",  name: "PO balances",                   group: "Spend",                     dateNote: "by PO date",              description: "What each PO is worth, what's been invoiced and what's left.", download: makeDownloader("po-balances", downloadPOBalances) },
+  { id: "budgets",      name: "Budgets",                       group: "Spend",                     dateNote: "by budget month",         description: "Budget entries by GL code and month.", download: makeDownloader("budgets", downloadBudgets) },
+  { id: "budget-vs-actual", name: "Budget against spend by cost centre", group: "Spend",          dateNote: "by invoice date",         description: "Budget, spend and variance for each GL line by month. Shared lines are labelled.", download: makeDownloader("budget-vs-actual", downloadBudgetVsActual) },
 ]
 
-const filteredReports = computed(() =>
-  reports.filter((r) => {
-    const matchQ = !searchQuery.value || r.name.toLowerCase().includes(searchQuery.value.toLowerCase()) || r.category.toLowerCase().includes(searchQuery.value.toLowerCase())
-    const matchCat = !categoryFilter.value || r.category === categoryFilter.value
-    return matchQ && matchCat
-  })
-)
-
-const reportCategories = computed(() => {
-  const map = new Map<string, { icon: string; color: string; count: number; categoryColor: string }>()
-  for (const r of reports) {
-    if (!map.has(r.category)) map.set(r.category, { icon: r.icon, color: r.categoryColor, count: 0, categoryColor: r.categoryColor })
-    map.get(r.category)!.count++
+const searchQuery = ref("")
+const filteredReports = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  return q ? reports.filter((r) => `${r.name} ${r.description} ${r.group}`.toLowerCase().includes(q)) : reports
+})
+const reportGroups = computed(() => {
+  const groups = new Map<string, ReportDef[]>()
+  for (const r of filteredReports.value) {
+    if (!groups.has(r.group)) groups.set(r.group, [])
+    groups.get(r.group)!.push(r)
   }
-  return [...map.entries()].map(([name, d]) => ({ name, ...d }))
+  return [...groups.entries()].map(([name, items]) => ({ name, items }))
 })
 
 const exportingAll = ref(false)
@@ -742,733 +846,18 @@ async function exportAll() {
   finally { exportingAll.value = false }
 }
 
-// ── Asset Analysis ─────────────────────────────────────────────
-const activeReportTab = ref<'reports' | 'asset' | 'location' | 'downtime' | 'budget' | 'custom'>('reports')
-const selectedAssetId = ref<string | null>(null)
-
-const assetShiftHistory = ref<AssetShiftHistory[]>([])
-const assetMonthlyDowntimeData = ref<MonthlyDowntimeSplit>({})
-const assetAvailability30dValue = ref<number>(100)
-watch(selectedAssetId, async (id) => {
-  if (id) {
-    const [history, monthlyDt, avail30d] = await Promise.all([
-      get<AssetShiftHistory[]>(`/assets/${id}/shift-history`).catch(() => []),
-      get<MonthlyDowntimeSplit>(`/downtimes/monthly-by-asset/${id}?months=12`).catch(() => ({})),
-      get<{ availability: number }>(`/downtimes/availability-30d/${id}`).catch(() => null),
-    ])
-    assetShiftHistory.value = history
-    assetMonthlyDowntimeData.value = monthlyDt
-    assetAvailability30dValue.value = avail30d?.availability ?? 100
-  } else {
-    assetShiftHistory.value = []
-    assetMonthlyDowntimeData.value = {}
-    assetAvailability30dValue.value = 100
-  }
-}, { immediate: true })
-
-function resolvedDailyHours(date: Date, history: AssetShiftHistory[], fallback: number): number {
-  const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-  const entry = [...history]
-    .filter(h => h.effective_from <= dateStr)
-    .sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0]
-  return entry?.daily_hours ?? fallback
-}
-
-const locationMap = computed(() => {
-  const m: Record<number, string> = {}
-  for (const l of locations.value ?? []) if (l.location_id) m[l.location_id] = l.name
-  return m
-})
-
-const holidaySet = computed(() =>
-  new Set((holidays.value ?? []).map(h => h.holiday_date.slice(0, 10)))
-)
-
-function dtHoursInWindow(dt: Downtime, from: Date, to: Date): number {
-  if (!dt.start_date) return 0
-  const start = new Date(`${dt.start_date}T${dt.start_time ?? '00:00:00'}`)
-  const end = dt.end_date ? new Date(`${dt.end_date}T${dt.end_time ?? '23:59:59'}`) : to
-  if (start >= to || end <= from) return 0
-  const s = start < from ? from : start
-  const e = end > to ? to : end
-  return Math.max(0, (e.getTime() - s.getTime()) / 3_600_000)
-}
-
-function workingDaysInMonth(year: number, month: number): number {
-  // month is 0-based; cap at today for the current partial month
-  const now = new Date()
-  const days = new Date(year, month + 1, 0).getDate()
-  const isCurrentMonth = year === now.getFullYear() && month === now.getMonth()
-  const maxDay = isCurrentMonth ? now.getDate() : days
-  let n = 0
-  for (let d = 1; d <= maxDay; d++) {
-    const date = new Date(year, month, d)
-    if (date.getDay() === 0 || date.getDay() === 6) continue
-    const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-    if (!holidaySet.value.has(key)) n++
-  }
-  return n
-}
-
-const analysisMonths = computed(() => {
-  const now = new Date()
-  return Array.from({ length: 12 }, (_, i) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1)
-    return {
-      year: d.getFullYear(),
-      month: d.getMonth(),
-      key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
-      label: d.toLocaleString('default', { month: 'short', year: '2-digit' }),
-    }
-  })
-})
-
-const selectedAssetObj = computed(() =>
-  (allAssets.value ?? []).find(a => a.asset_id === selectedAssetId.value) ?? null
-)
-
-const selectedAssetModel = computed(() => {
-  const modelNo = selectedAssetObj.value?.model_no
-  if (!modelNo) return null
-  return (assetModels.value ?? []).find(m => m.model_no === modelNo) ?? null
-})
-
-const isBaler = computed(() => selectedAssetObj.value?.category === 'baler')
-
-const assetDowntimes = computed(() =>
-  (downtimes.value ?? []).filter(d => d.asset_id === selectedAssetId.value)
-)
-
-const assetWorkOrders = computed(() =>
-  (workOrders.value ?? []).filter(w => w.asset_id === selectedAssetId.value)
-)
-
-const assetInvoices = computed(() =>
-  (invoices.value ?? []).filter(i => i.asset_id === selectedAssetId.value)
-)
-
-const locationFallbackHours = computed(() => {
-  const locId = selectedAssetObj.value?.location_id
-  if (!locId) return 8
-  const loc = (locations.value ?? []).find(l => l.location_id === locId)
-  return loc?.shift_depot ? 16 : 8
-})
-
-const assetShiftHours = computed(() => {
-  if (assetShiftHistory.value.length) {
-    const sorted = [...assetShiftHistory.value].sort((a, b) => b.effective_from.localeCompare(a.effective_from))
-    return sorted[0].daily_hours
-  }
-  return locationFallbackHours.value
-})
-
-const assetMonthlyDowntime = computed(() =>
-  analysisMonths.value.map(({ key }) =>
-    +(assetMonthlyDowntimeData.value[key]?.unplanned ?? 0).toFixed(1)
-  )
-)
-const assetMonthlyPlanned = computed(() =>
-  analysisMonths.value.map(({ key }) => assetMonthlyDowntimeData.value[key]?.planned ?? 0)
-)
-
-function scheduledHoursForMonth(year: number, month: number): number {
-  let sched = 0
-  const now = new Date()
-  const days = new Date(year, month + 1, 0).getDate()
-  const isCurrentMonth = year === now.getFullYear() && month === now.getMonth()
-  const maxDay = isCurrentMonth ? now.getDate() : days
-  for (let d = 1; d <= maxDay; d++) {
-    const date = new Date(year, month, d)
-    if (date.getDay() === 0 || date.getDay() === 6) continue
-    const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-    if (holidaySet.value.has(key)) continue
-    sched += resolvedDailyHours(date, assetShiftHistory.value, locationFallbackHours.value)
-  }
-  return sched
-}
-
-const assetMonthlyAvailability = computed(() =>
-  analysisMonths.value.map(({ year, month }, idx) => {
-    const scheduled = scheduledHoursForMonth(year, month)
-    return +availabilityPct(scheduled, assetMonthlyDowntime.value[idx], assetMonthlyPlanned.value[idx]).toFixed(1)
-  })
-)
-
-const assetAvailability30d = computed(() => assetAvailability30dValue.value)
-
-const lifetimeDowntimeHrs = computed(() =>
-  assetDowntimes.value.reduce((s, d) => s + (d.downtime_hours ?? 0), 0)
-)
-
-const lifetimeCostWO = computed(() =>
-  assetWorkOrders.value.reduce((s, w) => s + (w.actual_cost ?? 0), 0)
-)
-
-const lifetimeCostInv = computed(() =>
-  assetInvoices.value.reduce((s, i) => s + (i.subtotal ?? 0), 0)
-)
-
-const openWOStatuses = ['requested', 'scheduled', 'awaiting_parts', 'awaiting_po', 'in_progress', 'on_hold']
-
-const woByType = computed(() =>
-  ['corrective', 'preventative', 'predictive', 'inspection', 'project']
-    .map(t => ({
-      type: t,
-      count: assetWorkOrders.value.filter(w => w.typ === t).length,
-      cost: assetWorkOrders.value.filter(w => w.typ === t).reduce((s, w) => s + (w.actual_cost ?? 0), 0),
-      hours: assetWorkOrders.value.filter(w => w.typ === t).reduce((s, w) => s + (w.actual_hours ?? 0), 0),
-    }))
-    .filter(t => t.count > 0)
-)
-
-const woOpen = computed(() =>
-  assetWorkOrders.value.filter(w => openWOStatuses.includes(w.status)).length
-)
-const woCompleted = computed(() =>
-  assetWorkOrders.value.filter(w => w.status === 'completed' || w.status === 'closed').length
-)
-
-const assetBalesStats = computed(() =>
-  isBaler.value ? calcBales(assetDowntimes.value) : null
-)
-
-const assetBalesAvgPerMonth = computed(() => {
-  if (!isBaler.value) return null
-  const cutoff = new Date(analysisMonths.value[0].year, analysisMonths.value[0].month, 1)
-  const recent = assetDowntimes.value.filter(d => new Date(d.start_date ?? d.log_date ?? '') >= cutoff)
-  const { bales, value } = calcBales(recent)
-  return { bales: Math.round(bales / 12), value: value / 12 }
-})
-
-const assetMonthlyBales = computed(() => {
-  if (!isBaler.value) return []
-  return analysisMonths.value.map(({ year, month }) => {
-    const events = assetDowntimes.value.filter(d => {
-      const dt = new Date(d.start_date ?? d.log_date ?? '')
-      return dt.getFullYear() === year && dt.getMonth() === month
-    })
-    return calcBales(events).bales
-  })
-})
-
-const assetMonthlyBaleValue = computed(() => {
-  if (!isBaler.value) return []
-  return analysisMonths.value.map(({ year, month }) => {
-    const events = assetDowntimes.value.filter(d => {
-      const dt = new Date(d.start_date ?? d.log_date ?? '')
-      return dt.getFullYear() === year && dt.getMonth() === month
-    })
-    return +calcBales(events).value.toFixed(2)
-  })
-})
-
-const monthsInServiceMask = computed(() => {
-  const inService = selectedAssetObj.value?.date_in_service?.slice(0, 10)
-  return analysisMonths.value.map(({ year, month }) => {
-    if (!inService) return true
-    const monthEnd = `${year}-${String(month + 1).padStart(2, '0')}-${String(new Date(year, month + 1, 0).getDate()).padStart(2, '0')}`
-    return monthEnd >= inService
-  })
-})
-
-function balerRateForMonth(year: number, month: number): number {
-  const now = new Date()
-  const isCurrentMonth = year === now.getFullYear() && month === now.getMonth()
-  const day = isCurrentMonth ? now.getDate() : new Date(year, month + 1, 0).getDate()
-  const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-  const rate = rateAtDate(dateStr)
-  if (rate) return rate
-  // No rate effective yet for this month — use the oldest on file rather than $0
-  const rates = commodityRates.value ?? []
-  return rates.length ? rates[rates.length - 1].rate_per_lb : 0
-}
-
-const assetCostVsEarnings = computed(() => {
-  const model = selectedAssetModel.value
-  if (!isBaler.value || !model?.bale_time || !model?.bale_weight) return null
-  const lbPerHour = (60 / model.bale_time) * model.bale_weight
-  let cost = 0, earnFull = 0, earnNet = 0, balesFull = 0, balesNet = 0
-  analysisMonths.value.forEach(({ year, month }, idx) => {
-    if (!monthsInServiceMask.value[idx]) return
-    cost += assetWorkOrders.value
-      .filter(w => {
-        if (!w.date_completed) return false
-        const d = new Date(`${w.date_completed.slice(0, 10)}T00:00:00`)
-        return d.getFullYear() === year && d.getMonth() === month
-      })
-      .reduce((s, w) => s + (w.actual_cost ?? 0), 0)
-    const schedHrs = scheduledHoursForMonth(year, month)
-    // Planned or not, downtime is lost production
-    const prodHrs = Math.max(0, schedHrs - (assetMonthlyDowntime.value[idx] ?? 0) - assetMonthlyPlanned.value[idx])
-    const rate = balerRateForMonth(year, month)
-    balesFull += schedHrs * 60 / model.bale_time
-    balesNet += prodHrs * 60 / model.bale_time
-    earnFull += schedHrs * lbPerHour * rate
-    earnNet += prodHrs * lbPerHour * rate
-  })
-  const n = Math.max(1, monthsInServiceMask.value.filter(Boolean).length)
-  return {
-    monthsInService: n,
-    avgCost: cost / n,
-    avgEarnFull: earnFull / n,
-    avgEarnNet: earnNet / n,
-    avgBalesFull: Math.round(balesFull / n),
-    avgBalesNet: Math.round(balesNet / n),
-  }
-})
-
-const avg12mAvailability = computed(() => {
-  const vals = assetMonthlyAvailability.value
-  if (!vals.length) return 100
-  return +(vals.reduce((s, v) => s + v, 0) / vals.length).toFixed(1)
-})
-
 const assetSelectOptions = computed(() =>
-  (allAssets.value ?? [])
+  [...(allAssets.value ?? [])]
     .sort((a, b) => a.asset_id.localeCompare(b.asset_id))
     .map(a => ({
-      label: `${a.asset_id}${a.alias ? ' — ' + a.alias : ''} (${a.manufacturer})`,
+      label: `${a.asset_id}${a.alias ? ', ' + a.alias : ''} (${a.manufacturer})`,
       value: a.asset_id,
     }))
 )
 
-function assetStatusColor(status: string) {
-  if (status === 'operational') return 'success'
-  if (status === 'maintenance') return 'warning'
-  if (status === 'disposed') return 'neutral'
-  return 'error'
-}
-
-function woTypeColor(type: string) {
-  if (type === 'corrective') return 'error'
-  if (type === 'preventative') return 'success'
-  if (type === 'predictive') return 'warning'
-  if (type === 'inspection') return 'info'
-  return 'neutral'
-}
-
-const dtBarOpts = computed(() => ({
-  chart: { type: 'bar', toolbar: { show: false }, animations: { enabled: false }, background: 'transparent' },
-  theme: chartTheme.value,
-  plotOptions: { bar: { borderRadius: 3, columnWidth: '55%' } },
-  dataLabels: { enabled: false },
-  colors: ['#ef4444'],
-  xaxis: {
-    categories: analysisMonths.value.map(m => m.label),
-    labels: { style: { fontSize: '11px' } },
-  },
-  yaxis: { title: { text: 'Hours' }, labels: { formatter: (v: number) => v.toFixed(1) } },
-  tooltip: { y: { formatter: (v: number) => v.toFixed(1) + ' hrs' } },
-  grid: { borderColor: chartGridColor.value },
-}))
-
-const availLineOpts = computed(() => ({
-  chart: { type: 'line', toolbar: { show: false }, animations: { enabled: false }, background: 'transparent' },
-  theme: chartTheme.value,
-  stroke: { width: 2, curve: 'smooth' },
-  colors: ['#22c55e'],
-  markers: { size: 4 },
-  dataLabels: { enabled: false },
-  xaxis: {
-    categories: analysisMonths.value.map(m => m.label),
-    labels: { style: { fontSize: '11px' } },
-  },
-  yaxis: {
-    min: 0,
-    max: 100,
-    title: { text: 'Availability %' },
-    labels: { formatter: (v: number) => v + '%' },
-  },
-  annotations: {
-    yaxis: [{
-      y: 90,
-      borderColor: '#f97316',
-      label: { text: '90% target', style: { color: '#fff', background: '#f97316' } },
-    }],
-  },
-  tooltip: { y: { formatter: (v: number) => v.toFixed(1) + '%' } },
-  grid: { borderColor: chartGridColor.value },
-}))
-
-const assetMonthlyMTTR = computed(() =>
-  analysisMonths.value.map(({ year, month }, idx) => {
-    const events = assetDowntimes.value.filter(d => {
-      const dt = new Date(d.start_date ?? d.log_date ?? '')
-      return dt.getFullYear() === year && dt.getMonth() === month && !d.planned
-    })
-    if (!events.length) return null
-    const totalHrs = events.reduce((s, d) => s + (d.downtime_hours ?? 0), 0)
-    return +(totalHrs / events.length).toFixed(2)
-  })
-)
-
-const assetMonthlyMTBF = computed(() =>
-  analysisMonths.value.map(({ year, month }, idx) => {
-    const events = assetDowntimes.value.filter(d => {
-      const dt = new Date(d.start_date ?? d.log_date ?? '')
-      return dt.getFullYear() === year && dt.getMonth() === month && !d.planned
-    })
-    if (!events.length) return null
-    const scheduled = scheduledHoursForMonth(year, month) - assetMonthlyPlanned.value[idx]
-    const downtime = assetMonthlyDowntime.value[idx]
-    return +Math.max(0, (scheduled - downtime) / events.length).toFixed(2)
-  })
-)
-
-const mttrLineOpts = computed(() => ({
-  chart: { type: 'line', toolbar: { show: false }, animations: { enabled: false }, background: 'transparent' },
-  theme: chartTheme.value,
-  stroke: { width: 2, curve: 'smooth' },
-  colors: ['#f97316'],
-  markers: { size: 4 },
-  dataLabels: { enabled: false },
-  xaxis: {
-    categories: analysisMonths.value.map(m => m.label),
-    labels: { style: { fontSize: '11px' } },
-  },
-  yaxis: {
-    title: { text: 'Hours' },
-    labels: { formatter: (v: number) => v != null ? v.toFixed(1) + 'h' : '—' },
-  },
-  tooltip: { y: { formatter: (v: number) => v != null ? v.toFixed(2) + ' hrs' : 'No data' } },
-  grid: { borderColor: chartGridColor.value },
-}))
-
-const mtbfLineOpts = computed(() => ({
-  chart: { type: 'line', toolbar: { show: false }, animations: { enabled: false }, background: 'transparent' },
-  theme: chartTheme.value,
-  stroke: { width: 2, curve: 'smooth' },
-  colors: ['#8b5cf6'],
-  markers: { size: 4 },
-  dataLabels: { enabled: false },
-  xaxis: {
-    categories: analysisMonths.value.map(m => m.label),
-    labels: { style: { fontSize: '11px' } },
-  },
-  yaxis: {
-    title: { text: 'Hours' },
-    labels: { formatter: (v: number) => v != null ? v.toFixed(1) + 'h' : '—' },
-  },
-  tooltip: { y: { formatter: (v: number) => v != null ? v.toFixed(2) + ' hrs' : 'No data' } },
-  grid: { borderColor: chartGridColor.value },
-}))
-
-// ── Location Analysis ──────────────────────────────────────────
-const selectedLocationId = ref<number | 'all' | null>('all')
-const locationMonthlyDowntimeData = ref<MonthlyDowntimeSplit>({})
-watch(selectedLocationId, async (id: number | 'all' | null) => {
-  locationMonthlyDowntimeData.value = id
-    ? await get<MonthlyDowntimeSplit>(
-        id === 'all'
-          ? `/downtimes/monthly-by-location/all?months=12`
-          : `/downtimes/monthly-by-location/${id}?months=12`,
-      ).catch(() => ({}))
-    : {}
-}, { immediate: true })
-
-const allLocationsSelected = computed(() => selectedLocationId.value === 'all')
-
-const selectedLocationObj = computed(() =>
-  (locations.value ?? []).find(l => l.location_id === selectedLocationId.value) ?? null
-)
-
-const locationSelectOptions = computed(() => [
-  { label: 'All Locations', value: 'all' as const },
-  ...(locations.value ?? [])
-    .slice()
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map(l => ({
-      label: `${l.name} (${l.typ === 'depot' ? 'Depot' : 'Redemption Centre'})`,
-      value: l.location_id,
-    })),
-])
-
-const locationAssets = computed(() =>
-  allLocationsSelected.value
-    ? (allAssets.value ?? [])
-    : (allAssets.value ?? []).filter(a => a.location_id === selectedLocationId.value)
-)
-
-const locationAssetIds = computed(() => new Set(locationAssets.value.map(a => a.asset_id)))
-
-const locationDowntimes = computed(() =>
-  (downtimes.value ?? []).filter(d => d.asset_id != null && locationAssetIds.value.has(d.asset_id))
-)
-
-const locationWorkOrders = computed(() =>
-  (workOrders.value ?? []).filter(w => w.asset_id != null && locationAssetIds.value.has(w.asset_id))
-)
-
-const locationInvoices = computed(() =>
-  (invoices.value ?? []).filter(i => i.asset_id != null && locationAssetIds.value.has(i.asset_id!))
-)
-
-const locationAssetShiftMap = computed(() => {
-  const m: Record<string, number> = {}
-  for (const a of locationAssets.value) {
-    const rec = locationDowntimes.value.find(d => d.asset_id === a.asset_id && d.shift_asset !== undefined && d.shift_asset !== null)
-    m[a.asset_id] = rec?.shift_asset ? 16 : 8
-  }
-  return m
-})
-
-const locationScheduledHoursPerDay = computed(() =>
-  Object.values(locationAssetShiftMap.value).reduce((s, h) => s + h, 0)
-)
-
-const locationMonthlyDowntime = computed(() =>
-  analysisMonths.value.map(({ key }) =>
-    +(locationMonthlyDowntimeData.value[key]?.unplanned ?? 0).toFixed(1)
-  )
-)
-
-const locationMonthlyAvailability = computed(() =>
-  analysisMonths.value.map(({ year, month }, idx) => {
-    const scheduled = workingDaysInMonth(year, month) * locationScheduledHoursPerDay.value
-    const planned = locationMonthlyDowntimeData.value[analysisMonths.value[idx].key]?.planned ?? 0
-    return +availabilityPct(scheduled, locationMonthlyDowntime.value[idx], planned).toFixed(1)
-  })
-)
-
-const locationLifetimeDowntime = computed(() =>
-  locationDowntimes.value.reduce((s, d) => s + (d.downtime_hours ?? 0), 0)
-)
-
-const locationCostWO = computed(() =>
-  locationWorkOrders.value.reduce((s, w) => s + (w.actual_cost ?? 0), 0)
-)
-
-const locationCostInv = computed(() =>
-  locationInvoices.value.reduce((s, i) => s + (i.subtotal ?? 0), 0)
-)
-
-const locationWoByType = computed(() =>
-  ['corrective', 'preventative', 'predictive', 'inspection', 'project']
-    .map(t => ({
-      type: t,
-      count: locationWorkOrders.value.filter(w => w.typ === t).length,
-      cost: locationWorkOrders.value.filter(w => w.typ === t).reduce((s, w) => s + (w.actual_cost ?? 0), 0),
-      hours: locationWorkOrders.value.filter(w => w.typ === t).reduce((s, w) => s + (w.actual_hours ?? 0), 0),
-    }))
-    .filter(t => t.count > 0)
-)
-
-const locationWoOpen = computed(() =>
-  locationWorkOrders.value.filter(w => openWOStatuses.includes(w.status)).length
-)
-const locationWoCompleted = computed(() =>
-  locationWorkOrders.value.filter(w => w.status === 'completed' || w.status === 'closed').length
-)
-
-const locationHasBalers = computed(() =>
-  locationAssets.value.some(a => a.category === 'baler')
-)
-
-const locationBalesStats = computed(() => {
-  if (!locationHasBalers.value) return null
-  const balerIds = new Set(locationAssets.value.filter(a => a.category === 'baler').map(a => a.asset_id))
-  return calcBales(locationDowntimes.value.filter(d => d.asset_id && balerIds.has(d.asset_id)))
-})
-
-const locationBalesAvgPerMonth = computed(() => {
-  if (!locationHasBalers.value) return null
-  const balerIds = new Set(locationAssets.value.filter(a => a.category === 'baler').map(a => a.asset_id))
-  const cutoff = new Date(analysisMonths.value[0].year, analysisMonths.value[0].month, 1)
-  const recent = locationDowntimes.value.filter(d => d.asset_id && balerIds.has(d.asset_id) && new Date(d.start_date ?? d.log_date ?? '') >= cutoff)
-  const { bales, value } = calcBales(recent)
-  return { bales: Math.round(bales / 12), value: value / 12 }
-})
-
-const locationMonthlyBales = computed(() => {
-  if (!locationHasBalers.value) return []
-  const balerIds = new Set(locationAssets.value.filter(a => a.category === 'baler').map(a => a.asset_id))
-  return analysisMonths.value.map(({ year, month }) => {
-    const events = locationDowntimes.value.filter(d => {
-      if (!d.asset_id || !balerIds.has(d.asset_id)) return false
-      const dt = new Date(d.start_date ?? d.log_date ?? '')
-      return dt.getFullYear() === year && dt.getMonth() === month
-    })
-    return calcBales(events).bales
-  })
-})
-
-const locationMonthlyBaleValue = computed(() => {
-  if (!locationHasBalers.value) return []
-  const balerIds = new Set(locationAssets.value.filter(a => a.category === 'baler').map(a => a.asset_id))
-  return analysisMonths.value.map(({ year, month }) => {
-    const events = locationDowntimes.value.filter(d => {
-      if (!d.asset_id || !balerIds.has(d.asset_id)) return false
-      const dt = new Date(d.start_date ?? d.log_date ?? '')
-      return dt.getFullYear() === year && dt.getMonth() === month
-    })
-    return +calcBales(events).value.toFixed(2)
-  })
-})
-
-const locationAvg12mAvailability = computed(() => {
-  const vals = locationMonthlyAvailability.value
-  if (!vals.length) return 100
-  return +(vals.reduce((s, v) => s + v, 0) / vals.length).toFixed(1)
-})
-
-function locTypLabel(typ: string) {
-  return typ === 'depot' ? 'Depot' : 'Redemption Centre'
-}
-
-// ── Downtime Analysis tab ──────────────────────────────────────
-const dtCauseMap = computed(() => {
-  const m: Record<number, string> = {}
-  for (const c of downtimeCauses.value ?? []) if (c.cause_id != null) m[c.cause_id] = c.name
-  return m
-})
-
-const paretoDtData = computed(() => {
-  const hours: Record<number, number> = {}
-  const events: Record<number, number> = {}
-  for (const d of filteredDowntimes.value) {
-    if (d.cause_id == null || d.planned) continue
-    hours[d.cause_id] = (hours[d.cause_id] ?? 0) + (d.downtime_hours ?? 0)
-    events[d.cause_id] = (events[d.cause_id] ?? 0) + 1
-  }
-  const sorted = Object.entries(hours)
-    .map(([id, h]) => ({ id: Number(id), name: dtCauseMap.value[Number(id)] ?? `Cause ${id}`, hours: h, events: events[Number(id)] ?? 0 }))
-    .sort((a, b) => b.hours - a.hours)
-  const total = sorted.reduce((s, r) => s + r.hours, 0)
-  let cumulative = 0
-  return sorted.map((r) => {
-    cumulative += r.hours
-    return { ...r, cumPct: total > 0 ? Math.round((cumulative / total) * 100) : 0 }
-  })
-})
-
-const paretoDtSeries = computed(() => [
-  { name: "Downtime Hours", type: "bar",  data: paretoDtData.value.map((r) => +r.hours.toFixed(1)) },
-  { name: "Cumulative %",   type: "line", data: paretoDtData.value.map((r) => r.cumPct) },
-])
-
-const paretoDtOptions = computed(() => ({
-  chart: { type: "line", toolbar: { show: false }, fontFamily: "inherit", animations: { enabled: true, speed: 400 }, background: "transparent" },
-  theme: chartTheme.value,
-  plotOptions: { bar: { columnWidth: "55%", borderRadius: 4 } },
-  stroke: { width: [0, 2], curve: "straight" },
-  colors: ["#f97316", "#64748b"],
-  dataLabels: { enabled: false },
-  xaxis: {
-    categories: paretoDtData.value.map((r) => r.name),
-    labels: { style: { fontSize: "11px", colors: "#94a3b8" }, rotate: -30 },
-    axisBorder: { show: false },
-    axisTicks: { show: false },
-  },
-  yaxis: [
-    {
-      title: { text: "Hours", style: { fontSize: "11px", color: "#94a3b8" } },
-      labels: { style: { fontSize: "11px", colors: "#94a3b8" }, formatter: (v: number) => v.toFixed(0) + "h" },
-    },
-    {
-      opposite: true, min: 0, max: 100, tickAmount: 4,
-      title: { text: "%", style: { fontSize: "11px", color: "#94a3b8" } },
-      labels: { style: { fontSize: "11px", colors: "#94a3b8" }, formatter: (v: number) => Math.round(v) + "%" },
-    },
-  ],
-  grid: { borderColor: chartGridColor.value, strokeDashArray: 4 },
-  legend: { show: false },
-  tooltip: { shared: true },
-}))
-
-const topOffendingAssets = computed(() => {
-  const assetHours: Record<string, { hours: number; events: number; repeats: number }> = {}
-  for (const d of filteredDowntimes.value) {
-    if (!d.asset_id || d.planned) continue
-    if (!assetHours[d.asset_id]) assetHours[d.asset_id] = { hours: 0, events: 0, repeats: 0 }
-    assetHours[d.asset_id].hours += d.downtime_hours ?? 0
-    assetHours[d.asset_id].events++
-    if (d.repeat_failure) assetHours[d.asset_id].repeats++
-  }
-  const total = Object.values(assetHours).reduce((s, v) => s + v.hours, 0)
-  return Object.entries(assetHours)
-    .map(([id, { hours, events, repeats }]) => ({
-      id,
-      hours: +hours.toFixed(1),
-      events,
-      repeats,
-      pct: total > 0 ? +((hours / total) * 100).toFixed(1) : 0,
-    }))
-    .sort((a, b) => b.hours - a.hours)
-    .slice(0, 10)
-})
-
-const dtTotalHours = computed(() => filteredDowntimes.value.reduce((s, d) => s + (d.downtime_hours ?? 0), 0))
-const dtUnplannedHours = computed(() => filteredDowntimes.value.filter(d => !d.planned).reduce((s, d) => s + (d.downtime_hours ?? 0), 0))
-const dtUnplannedEvents = computed(() => filteredDowntimes.value.filter(d => !d.planned).length)
-const dtRepeatFailures = computed(() => filteredDowntimes.value.filter(d => d.repeat_failure).length)
-
-// 12-month downtime trend — always the trailing 12 months, independent of the date filter above.
-// Unplanned only: planned (scheduled) downtime isn't a reliability signal worth trending here.
-//
-// Pulled from /downtimes/monthly-metrics (the same source the dashboard's "Unplanned
-// Downtime" KPI uses) rather than recomputed from raw downtime rows here. That endpoint
-// splits each event's hours across month boundaries (e.g. a failure starting July 30th
-// and ending in August is apportioned to both months); summing each row's total
-// downtime_hours into its start-date's month, as this chart used to do, double-counts
-// nothing but misattributes hours for any event crossing a month boundary, which is
-// exactly the kind of mismatch that showed up between this chart and the dashboard.
-const dtTrendMetricsMap = computed(() => new Map((monthlyMetricsData.value ?? []).map((m) => [m.month, m])))
-const dtTrendUnplannedHours = computed(() =>
-  analysisMonths.value.map(({ key }) => +(dtTrendMetricsMap.value.get(key)?.downtime_hours ?? 0).toFixed(1))
-)
-const dtTrendEvents = computed(() =>
-  analysisMonths.value.map(({ key }) => dtTrendMetricsMap.value.get(key)?.num_failures ?? 0)
-)
-// Avg hours per failure event (MTTR). null in months with no failures, shown as 0.
-const dtTrendMTTR = computed(() =>
-  analysisMonths.value.map(({ key }) => +(dtTrendMetricsMap.value.get(key)?.mttr ?? 0).toFixed(1))
-)
-
-const dtTrendSeries = computed(() => [
-  { name: "Unplanned Hours", type: "line",   data: dtTrendUnplannedHours.value },
-  { name: "Avg Hrs/Event",   type: "line",   data: dtTrendMTTR.value },
-  { name: "Events",          type: "column", data: dtTrendEvents.value },
-])
-
-const dtTrendOptions = computed(() => ({
-  chart: { type: "line", toolbar: { show: false }, fontFamily: "inherit", animations: { enabled: true, speed: 400 }, background: "transparent" },
-  theme: chartTheme.value,
-  plotOptions: { bar: { columnWidth: "45%", borderRadius: 3 } },
-  stroke: { width: [2, 2, 0], curve: "smooth", dashArray: [0, 4, 0] },
-  markers: { size: 3, strokeWidth: 0 },
-  colors: ["#ef4444", "#f59e0b", "#3b82f6"],
-  dataLabels: { enabled: false },
-  xaxis: {
-    categories: analysisMonths.value.map((m) => m.label),
-    labels: { style: { fontSize: "11px", colors: "#94a3b8" } },
-    axisBorder: { show: false },
-    axisTicks: { show: false },
-  },
-  // One yaxis entry per series (ApexCharts maps them by index): Unplanned Hours and
-  // Avg Hrs/Event share the "Hours" scale (the second is hidden to avoid a duplicate
-  // axis), Events gets its own scale on the opposite side.
-  yaxis: [
-    {
-      title: { text: "Hours", style: { fontSize: "11px", color: "#94a3b8" } },
-      labels: { style: { fontSize: "11px", colors: "#94a3b8" }, formatter: (v: number) => v.toFixed(0) + "h" },
-    },
-    {
-      show: false,
-      title: { text: "Hours" },
-      labels: { formatter: (v: number) => v.toFixed(1) + "h" },
-    },
-    {
-      opposite: true, min: 0,
-      title: { text: "Events", style: { fontSize: "11px", color: "#94a3b8" } },
-      labels: { style: { fontSize: "11px", colors: "#94a3b8" }, formatter: (v: number) => Math.round(v).toString() },
-    },
-  ],
-  grid: { borderColor: chartGridColor.value, strokeDashArray: 4 },
-  legend: { show: true, fontSize: "11px", labels: { colors: "#94a3b8" } },
-  tooltip: { shared: true },
-}))
-
-// ── Budget & Spend tab ──────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════
+// Budget year
+// ═══════════════════════════════════════════════════════════════
 function fmtMoney(n: number) {
   if (Math.abs(n) >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`
   if (Math.abs(n) >= 1_000) return `$${(n / 1_000).toFixed(1)}k`
@@ -1504,7 +893,7 @@ const selectedFYRange = computed(() => fyToRange(selectedFY.value))
 const selectedSpendLocationId = ref<number | null>(null)
 
 const spendLocationOptions = computed(() => [
-  { label: "All Locations", value: null as number | null },
+  { label: "All sites", value: null as number | null },
   ...[...(locations.value ?? [])]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((l) => ({ label: l.name, value: l.location_id as number | null })),
@@ -1578,9 +967,10 @@ const spendSeries = computed(() => [
     ),
   },
   {
-    name: "Actual Spend",
+    name: "Invoiced",
+    // Months that haven't happened yet are left blank, not drawn as $0.
     data: spendChartMonths.value.map(({ year, month }) =>
-      (invoices.value ?? [])
+      new Date(year, month, 1) > today ? null : (invoices.value ?? [])
         .filter((i) => isLocationGL(invoiceGL(i)))
         .filter((i) => { const ds = invoiceDate(i); if (!ds) return false; const d = new Date(ds); return d.getUTCFullYear() === year && d.getUTCMonth() === month })
         .reduce((s, i) => s + i.subtotal, 0)
@@ -1589,17 +979,17 @@ const spendSeries = computed(() => [
 ])
 
 const spendChartOptions = computed(() => ({
-  chart: { type: "line", height: 220, toolbar: { show: false }, zoom: { enabled: false }, fontFamily: "inherit", animations: { enabled: true, speed: 400 }, background: "transparent" },
+  chart: { type: "line", height: 220, toolbar: { show: false }, zoom: { enabled: false }, fontFamily: "inherit", animations: { enabled: false }, background: "transparent" },
   theme: chartTheme.value,
-  stroke: { width: [2, 2], curve: "smooth", dashArray: [6, 0] },
-  markers: { size: 3, strokeWidth: 0 },
-  xaxis: { categories: spendChartMonths.value.map((m) => m.label), labels: { style: { fontSize: "10px", colors: "#94a3b8" } }, axisBorder: { show: false }, axisTicks: { show: false } },
-  yaxis: { tickAmount: 4, labels: { style: { fontSize: "10px", colors: "#94a3b8" }, formatter: (v: number) => v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(1)}M` : v >= 1_000 ? `$${(v / 1_000).toFixed(0)}k` : `$${v.toFixed(0)}` }, min: 0 },
-  grid: { borderColor: chartGridColor.value, strokeDashArray: 4, padding: { left: 2, right: 2 } },
-  colors: ["#94a3b8", "#3b82f6"],
+  stroke: { width: [2, 2], curve: "straight", dashArray: [5, 0] },
+  markers: { size: 0, hover: { size: 4 } },
+  xaxis: { categories: spendChartMonths.value.map((m) => m.label), labels: { style: { fontSize: "11px", colors: ink2.value } }, axisBorder: { color: rule.value }, axisTicks: { show: false } },
+  yaxis: { tickAmount: 4, labels: { style: { fontSize: "11px", colors: ink2.value }, formatter: (v: number) => v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(1)}M` : v >= 1_000 ? `$${(v / 1_000).toFixed(0)}k` : `$${v.toFixed(0)}` }, min: 0 },
+  grid: { borderColor: rule.value, strokeDashArray: 0, xaxis: { lines: { show: false } }, padding: { left: 2, right: 8 } },
+  colors: [ink2.value, plan.value],
   legend: { show: false },
   dataLabels: { enabled: false },
-  tooltip: { y: { formatter: (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2 })}` } },
+  tooltip: { shared: true, y: { formatter: (v: number | null) => (v == null ? "—" : `$${Math.round(v).toLocaleString()}`) } },
 }))
 
 // Cost-centre budget vs actual. An invoice's budget line is its own cost_centre_id
@@ -1737,8 +1127,36 @@ const topSuppliersBySpend = computed(() => {
     .slice(0, 8)
 })
 
+
+const budgetHeadline = computed(() => {
+  const pct = periodUtilizationPct.value
+  const where = selectedSpendLocationId.value == null ? "" : ` at ${(locations.value ?? []).find((l) => l.location_id === selectedSpendLocationId.value)?.name ?? ""}`
+  if (pct == null) return `No budget recorded for ${selectedFY.value}${where}.`
+  const { from, to } = selectedFYRange.value
+  const now = new Date()
+  if (now > to) return `${selectedFY.value}${where} closed with ${Math.round(pct)}% of the budget spent.`
+  if (now < from) return `${selectedFY.value}${where} hasn't started; ${Math.round(pct)}% of the budget is committed.`
+  const monthsIn = Math.min(12, Math.max(1, (now.getFullYear() - from.getUTCFullYear()) * 12 + now.getMonth() - from.getUTCMonth() + 1))
+  return `${selectedFY.value}${where} is ${monthsIn} ${plural(monthsIn, "month", "months")} in and ${Math.round(pct)}% of the budget is spent.`
+})
+
+const budgetSubline = computed(() => {
+  const parts = [`${fmtMoney(periodInvoiceValue.value)} invoiced against ${fmtMoney(periodBudgetTotal.value)} budgeted, and ${fyFilteredPOs.value.length} purchase ${plural(fyFilteredPOs.value.length, "order", "orders")} worth ${fmtMoney(periodPOValue.value)}.`]
+  const lines = costCentreBreakdown.value.filter((c) => c.budget > 0 && c.pctUsed != null)
+  const over = lines.filter((c) => c.variance < 0).sort((a, b) => a.variance - b.variance)
+  if (over.length) parts.push(`${over.length === 1 ? `${over[0].gl_code} is` : `${over.length} lines are`} over budget${over.length === 1 ? ` by ${fmtMoney(-over[0].variance)}` : `, ${over[0].gl_code} by the most`}.`)
+  else if (lines.length) {
+    const top = [...lines].sort((a, b) => (b.pctUsed ?? 0) - (a.pctUsed ?? 0))[0]
+    parts.push(`${top.gl_code} is closest to its budget, at ${Math.round(top.pctUsed ?? 0)}%.`)
+  }
+  if (selectedSpendLocationId.value != null && (sharedInvoiceValue.value || sharedPOValue.value))
+    parts.push(`This site also booked ${fmtMoney(sharedInvoiceValue.value)} to shared lines, which isn't counted here.`)
+  return parts.join(" ")
+})
+const budgetOver = computed(() => (periodUtilizationPct.value ?? 0) > 100)
+
 // ═══════════════════════════════════════════════════════════════
-// Custom Report Builder
+// Custom report builder
 // ═══════════════════════════════════════════════════════════════
 interface BuilderFilterRow {
   id: number
@@ -1906,1117 +1324,271 @@ function downloadBuilderCsv() {
 </script>
 
 <template>
-  <div class="space-y-5">
+  <div class="space-y-6">
 
-    <!-- ── Tab bar ────────────────────────────────────────────────── -->
-    <div class="flex gap-0 border-b border-slate-200 dark:border-slate-700">
-      <button
-        class="border-b-2 px-5 py-2.5 text-sm font-medium transition-colors"
-        :class="activeReportTab === 'reports' ? 'border-blue-500 text-blue-600' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'"
-        @click="activeReportTab = 'reports'"
-      >Reports</button>
-      <button
-        class="border-b-2 px-5 py-2.5 text-sm font-medium transition-colors"
-        :class="activeReportTab === 'asset' ? 'border-blue-500 text-blue-600' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'"
-        @click="activeReportTab = 'asset'"
-      >Asset Analysis</button>
-      <button
-        class="border-b-2 px-5 py-2.5 text-sm font-medium transition-colors"
-        :class="activeReportTab === 'location' ? 'border-blue-500 text-blue-600' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'"
-        @click="activeReportTab = 'location'"
-      >Location Analysis</button>
-      <button
-        class="border-b-2 px-5 py-2.5 text-sm font-medium transition-colors"
-        :class="activeReportTab === 'downtime' ? 'border-blue-500 text-blue-600' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'"
-        @click="activeReportTab = 'downtime'"
-      >Downtime Analysis</button>
-      <button
-        class="border-b-2 px-5 py-2.5 text-sm font-medium transition-colors"
-        :class="activeReportTab === 'budget' ? 'border-blue-500 text-blue-600' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'"
-        @click="activeReportTab = 'budget'"
-      >Budget & Spend</button>
-      <button
-        class="border-b-2 px-5 py-2.5 text-sm font-medium transition-colors"
-        :class="activeReportTab === 'custom' ? 'border-blue-500 text-blue-600' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'"
-        @click="activeReportTab = 'custom'"
-      >Custom Reports</button>
+    <!-- ── Tabs and the controls for the tab on screen ─────────── -->
+    <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-rule">
+      <nav class="-mb-px flex gap-6" role="tablist" aria-label="Report views">
+        <button
+          v-for="t in tabs"
+          :key="t.value"
+          type="button"
+          role="tab"
+          :aria-selected="activeReportTab === t.value"
+          class="border-b-2 pb-2.5 pt-1 text-[15px] transition-colors"
+          :class="activeReportTab === t.value ? 'border-ink font-medium text-ink' : 'border-transparent text-ink-2 hover:text-ink'"
+          @click="activeReportTab = t.value"
+        >{{ t.label }}</button>
+      </nav>
+      <div class="flex w-full flex-wrap items-center gap-2 pb-2.5 sm:w-auto">
+        <template v-if="activeReportTab === 'review'">
+          <USelect v-model="reviewMonth" :items="reviewMonthOptions" aria-label="Month" class="w-40" />
+          <USelect v-model="reviewSite" :items="siteOptions" aria-label="Site" class="w-40" />
+        </template>
+        <template v-else-if="activeReportTab === 'budget'">
+          <USelect v-model="selectedFY" :items="fyOptions" aria-label="Financial year" class="w-24" />
+          <USelect v-model="selectedSpendLocationId" :items="spendLocationOptions" aria-label="Site" class="w-40" />
+        </template>
+        <template v-else>
+          <USelect v-model="selectedDays" :items="timelineOptions" aria-label="Date range" class="w-36" />
+        </template>
+        <UButton color="neutral" variant="outline" leading-icon="i-heroicons-document-text" :loading="generatingReport" @click="openWeeklyReport">Weekly report</UButton>
+      </div>
     </div>
+    <p v-if="downloadError" class="text-sm text-down">{{ downloadError }}</p>
+    <p v-if="reportError" class="text-sm text-down">The weekly report couldn't be opened: {{ reportError }}. Try again.</p>
 
     <!-- ═══════════════════════════════════════════════════════════ -->
-    <!-- Reports tab                                                 -->
+    <!-- Month review                                                -->
     <!-- ═══════════════════════════════════════════════════════════ -->
-    <template v-if="activeReportTab === 'reports'">
-
-      <!-- ── Weekly Management Report ───────────────────────────── -->
-      <div class="flex items-center justify-between rounded-xl border border-blue-100 dark:border-blue-500/20 bg-blue-50 dark:bg-blue-500/10 px-5 py-4">
-        <div class="flex items-center gap-4">
-          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-600">
-            <UIcon name="i-heroicons-document-chart-bar" class="h-5 w-5 text-white" />
-          </div>
-          <div>
-            <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">Weekly Management Report</p>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Covers the previous Mon – Sun. Includes downtime, work orders, PM compliance, finance and reliability. Opens in a new tab — print or save as PDF from there.</p>
-          </div>
-        </div>
-        <div class="flex flex-col items-end gap-1">
-          <UButton leading-icon="i-heroicons-arrow-top-right-on-square" :loading="generatingReport" @click="openWeeklyReport">
-            Open Report
-          </UButton>
-          <p v-if="reportError" class="text-xs text-red-500">{{ reportError }}</p>
-        </div>
+    <section v-if="activeReportTab === 'review'" class="space-y-9">
+      <div class="max-w-3xl">
+        <h1 class="font-display text-[26px] font-semibold leading-tight text-ink sm:text-[30px]">{{ reviewHeadline }}</h1>
+        <p v-if="reviewSubline" class="mt-2 text-[15px] leading-relaxed text-ink-2">
+          {{ reviewSubline }}
+          <span v-if="availabilityBelowTarget" class="text-down">Below target.</span>
+        </p>
       </div>
 
-      <!-- ── Header ──────────────────────────────────────────────── -->
-      <div class="flex flex-wrap items-center gap-3">
-          <div class="relative">
-            <UIcon name="i-heroicons-magnifying-glass" class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
-            <input
-              v-model="searchQuery"
-              type="text"
-              placeholder="Search reports..."
-              class="h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-4 text-sm text-slate-700 dark:text-slate-300 placeholder-slate-400 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+      <div v-if="review.total > 0" class="grid gap-x-10 gap-y-8 md:grid-cols-3">
+        <!-- Which machines -->
+        <div>
+          <h2 class="mb-3 text-sm text-ink-2">Which machines</h2>
+          <ul class="space-y-2">
+            <li v-for="row in review.machines" :key="row.key">
+              <component
+                :is="row.assetId ? 'button' : 'div'"
+                :type="row.assetId ? 'button' : undefined"
+                class="grid w-full grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_3rem] items-center gap-2 text-left text-sm"
+                @click="openAsset(row.assetId)"
+              >
+                <span class="truncate" :class="row.assetId ? 'text-ink underline decoration-rule underline-offset-4 hover:decoration-ink' : 'text-ink-2'">{{ row.label }}</span>
+                <span class="block"><span class="block h-2.5 rounded-[2px]" :class="barTone[row.tone]" :style="{ width: barWidth(review.machines, row.hours) }" /></span>
+                <span class="text-right tabular-nums">{{ hrs(row.hours) }} h</span>
+              </component>
+            </li>
+          </ul>
+          <button type="button" class="mt-4 text-[13px] text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink" @click="downloadForMonth('baler-downtime-detail')">
+            {{ downloading === 'baler-downtime-detail' ? 'Preparing…' : 'Baler downtime detail, CSV' }}
+          </button>
+        </div>
+
+        <!-- Why they stopped -->
+        <div>
+          <h2 class="mb-3 text-sm text-ink-2">Why they stopped</h2>
+          <ul class="space-y-2">
+            <li v-for="row in review.causes" :key="row.key" class="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_3rem] items-center gap-2 text-sm">
+              <span class="truncate" :class="row.tone === 'attn' ? 'text-attn-ink' : row.tone === 'muted' ? 'text-ink-2' : 'text-ink'">{{ row.label }}</span>
+              <span class="block"><span class="block h-2.5 rounded-[2px]" :class="barTone[row.tone]" :style="{ width: barWidth(review.causes, row.hours) }" /></span>
+              <span class="text-right tabular-nums">{{ hrs(row.hours) }} h</span>
+            </li>
+          </ul>
+          <button type="button" class="mt-4 text-[13px] text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink" @click="downloadForMonth('failure-drv')">
+            {{ downloading === 'failure-drv' ? 'Preparing…' : 'Failure drivers, CSV' }}
+          </button>
+        </div>
+
+        <!-- Repair or waiting -->
+        <div>
+          <h2 class="mb-3 text-sm text-ink-2">Repair or waiting</h2>
+          <div class="flex h-5 overflow-hidden rounded-[2px]" role="img" :aria-label="`Repairing ${hrs(review.repair)} hours, waiting ${hrs(review.waiting)} hours`">
+            <span class="bg-ink-2" :style="{ width: `${(review.repair / review.total) * 100}%` }" />
+            <span class="bg-attn" :style="{ width: `${(review.waiting / review.total) * 100}%` }" />
+          </div>
+          <p class="mt-3 text-sm leading-relaxed">
+            <span class="mr-1.5 inline-block h-2.5 w-2.5 rounded-[2px] bg-ink-2 align-[-1px]" />Repairing {{ hrs(review.repair) }} h<br>
+            <template v-if="review.waiting >= 0.05">
+              <span class="mr-1.5 inline-block h-2.5 w-2.5 rounded-[2px] bg-attn align-[-1px]" />Waiting {{ hrs(review.waiting) }} h<template v-if="review.topReason">, mostly {{ review.topReason.toLowerCase() }}</template>
+            </template>
+            <span v-else class="text-ink-2">No delays were recorded, so all of it counts as repair time.</span>
+          </p>
+          <button type="button" class="mt-4 text-[13px] text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink" @click="downloadForMonth('delay-factors')">
+            {{ downloading === 'delay-factors' ? 'Preparing…' : 'Delay factors, CSV' }}
+          </button>
+        </div>
+      </div>
+      <p v-else class="text-[15px] text-ink-2">Planned stops aren't counted here. They're in the downtime log.</p>
+
+      <!-- Last 12 months -->
+      <div>
+        <h2 class="mb-3 text-sm text-ink-2">Unplanned hours, last 12 months<template v-if="reviewSite != null">, {{ siteName }}</template></h2>
+        <div class="flex h-24 items-end gap-1 sm:gap-1.5">
+          <button
+            v-for="t in trend"
+            :key="t.key"
+            type="button"
+            class="group flex h-full flex-1 items-end"
+            :aria-label="`${monthName(t.key)}: ${hrs(t.hours)} hours, ${t.stops} ${plural(t.stops, 'stoppage', 'stoppages')}`"
+            :aria-pressed="t.key === reviewMonth"
+            :title="`${monthName(t.key)}: ${hrs(t.hours)} h, ${t.stops} ${plural(t.stops, 'stoppage', 'stoppages')}`"
+            @click="reviewMonth = t.key"
+          >
+            <span
+              class="block w-full rounded-t-[2px] transition-colors"
+              :class="t.key === reviewMonth ? 'bg-down' : 'bg-ink-2/30 group-hover:bg-ink-2/60'"
+              :style="{ height: `${Math.max(t.hours > 0 ? 3 : 1, (t.hours / trendMax) * 100)}%` }"
             />
-          </div>
-          <UButton :loading="exportingAll" leading-icon="i-heroicons-arrow-down-tray" @click="exportAll">
-            Export All
-          </UButton>
+          </button>
+        </div>
+        <div class="mt-1.5 flex gap-1 sm:gap-1.5">
+          <span v-for="t in trend" :key="t.key" class="flex-1 text-center text-[11px]" :class="t.key === reviewMonth ? 'text-ink' : 'text-ink-2'">{{ monthShort(t.key) }}</span>
+        </div>
+        <p class="mt-3 max-w-3xl text-sm text-ink-2">{{ trendSentence }}</p>
       </div>
 
-      <!-- ── KPI Sparkline Cards ─────────────────────────────────── -->
-      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <!-- The data behind it -->
+      <div>
+        <h2 class="mb-1 text-sm text-ink-2">The data behind {{ monthName(reviewMonth) }}<template v-if="reviewSite != null">, for all sites</template></h2>
         <div
-          v-for="card in kpiCards"
-          :key="card.id"
-          class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700"
+          v-for="id in ['downtime', 'work-orders', 'bales-lost']"
+          :key="id"
+          class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-t border-rule py-3"
         >
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0 flex-1">
-              <p class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ card.label }}</p>
-              <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ card.value }}<span v-if="card.suffix" class="ml-0.5 text-sm font-medium text-slate-400 dark:text-slate-500">{{ card.suffix }}</span></p>
-            </div>
-            <div class="w-24 shrink-0">
-              <ClientOnly>
-                <apexchart type="line" width="96" height="55" :options="sparkOpts(card.color)" :series="[{ data: card.sparkData }]" />
-              </ClientOnly>
-            </div>
-          </div>
-          <p v-if="card.note" class="mt-1 truncate text-xs text-slate-400 dark:text-slate-500">{{ card.note }}</p>
-          <div class="mt-2 flex items-center gap-1 text-xs">
-            <UIcon
-              :name="card.trend.up ? 'i-heroicons-arrow-trending-up' : 'i-heroicons-arrow-trending-down'"
-              class="h-3.5 w-3.5"
-              :class="(card.trend.up && !card.higherIsBetter) || (!card.trend.up && card.higherIsBetter) ? 'text-red-500' : 'text-green-500'"
-            />
-            <span :class="(card.trend.up && !card.higherIsBetter) || (!card.trend.up && card.higherIsBetter) ? 'text-red-500' : 'text-green-500'">
-              {{ card.trend.pct }}{{ card.trend.pct !== "—" ? "%" : "" }}
-            </span>
-            <span class="text-slate-400 dark:text-slate-500">vs last month</span>
-          </div>
+          <p class="text-sm"><span class="font-medium">{{ reports.find((r) => r.id === id)?.name }}</span> <span class="text-ink-2">{{ reports.find((r) => r.id === id)?.description }}</span></p>
+          <UButton size="sm" color="neutral" variant="outline" leading-icon="i-heroicons-arrow-down-tray" :loading="downloading === id" @click="downloadForMonth(id)">CSV</UButton>
+        </div>
+        <div class="border-t border-rule pt-3">
+          <button type="button" class="text-sm text-ink-2 underline decoration-rule underline-offset-4 hover:text-ink" @click="activeReportTab = 'downloads'">
+            All {{ reports.length }} downloads and the report builder
+          </button>
         </div>
       </div>
-
-      <!-- ── Main two-column layout ──────────────────────────────── -->
-      <div class="grid grid-cols-1 gap-5 lg:grid-cols-3">
-
-        <!-- Left: reports list + spend chart -->
-        <div class="space-y-5 lg:col-span-2">
-
-          <!-- Filter bar -->
-          <div class="flex flex-wrap items-center gap-3">
-            <div class="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 shadow-sm">
-              <UIcon name="i-heroicons-calendar" class="h-4 w-4 text-slate-400 dark:text-slate-500" />
-              <select
-                v-model="selectedDays"
-                class="bg-transparent text-sm text-slate-700 dark:text-slate-300 focus:outline-none"
-              >
-                <option v-for="opt in timelineOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-              </select>
-            </div>
-            <div class="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 shadow-sm">
-              <UIcon name="i-heroicons-funnel" class="h-4 w-4 text-slate-400 dark:text-slate-500" />
-              <select
-                v-model="categoryFilter"
-                class="bg-transparent text-sm text-slate-700 dark:text-slate-300 focus:outline-none"
-              >
-                <option :value="null">All Types</option>
-                <option v-for="cat in reportCategories" :key="cat.name" :value="cat.name">{{ cat.name }}</option>
-              </select>
-            </div>
-            <div v-if="categoryFilter || searchQuery" class="ml-auto">
-              <button class="text-xs text-blue-600 hover:underline" @click="categoryFilter = null; searchQuery = ''">Clear filters</button>
-            </div>
-          </div>
-
-          <!-- Available Reports -->
-          <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-              <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Available Reports</h2>
-              <span class="text-xs text-slate-400 dark:text-slate-500">{{ filteredReports.length }} report{{ filteredReports.length === 1 ? "" : "s" }}</span>
-            </div>
-
-            <div v-if="filteredReports.length" class="divide-y divide-slate-50 dark:divide-slate-800">
-              <div
-                v-for="report in filteredReports"
-                :key="report.id"
-                class="flex items-center gap-4 px-5 py-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                <!-- Icon -->
-                <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800">
-                  <UIcon :name="report.icon" class="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                </div>
-
-                <!-- Meta -->
-                <div class="min-w-0 flex-1">
-                  <p class="text-sm font-medium text-slate-900 dark:text-slate-100">{{ report.name }}</p>
-                  <p class="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
-                    <UBadge :color="report.categoryColor" variant="soft" size="xs">{{ report.category }}</UBadge>
-                    <span>·</span>
-                    <span>{{ report.dateNote }}</span>
-                    <span v-if="lastGenerated[report.id]">· {{ lastGenerated[report.id] }}</span>
-                  </p>
-                </div>
-
-                <!-- Ready + Download -->
-                <div class="flex shrink-0 items-center gap-3">
-                  <UBadge color="success" variant="soft" size="xs">Ready</UBadge>
-                  <button
-                    class="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 shadow-sm transition hover:border-blue-300 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
-                    :disabled="!!downloading && downloading !== report.id"
-                    :title="`Download ${report.name}`"
-                    @click="report.download"
-                  >
-                    <UIcon v-if="downloading === report.id" name="i-heroicons-arrow-path" class="h-4 w-4 animate-spin" />
-                    <UIcon v-else name="i-heroicons-arrow-down-tray" class="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div v-else class="flex flex-col items-center gap-2 py-12 text-slate-400 dark:text-slate-500">
-              <UIcon name="i-heroicons-document-magnifying-glass" class="h-8 w-8" />
-              <p class="text-sm">No reports match your filters.</p>
-            </div>
-          </div>
-
-        </div>
-
-        <!-- Right sidebar -->
-        <div class="space-y-5">
-
-          <!-- Report Categories -->
-          <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-              <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Report Categories</h2>
-            </div>
-            <div class="divide-y divide-slate-50 dark:divide-slate-800">
-              <button
-                v-for="cat in reportCategories"
-                :key="cat.name"
-                class="flex w-full items-center gap-3 px-5 py-3.5 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800"
-                :class="categoryFilter === cat.name ? 'bg-blue-50 dark:bg-blue-500/10' : ''"
-                @click="categoryFilter = categoryFilter === cat.name ? null : cat.name"
-              >
-                <div :class="`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-${cat.color === 'info' ? 'blue' : cat.color === 'warning' ? 'amber' : cat.color === 'success' ? 'green' : cat.color === 'primary' ? 'indigo' : 'slate'}-50`">
-                  <UIcon :name="cat.icon" :class="`h-4 w-4 text-${cat.color === 'info' ? 'blue' : cat.color === 'warning' ? 'amber' : cat.color === 'success' ? 'green' : cat.color === 'primary' ? 'indigo' : 'slate'}-500`" />
-                </div>
-                <div class="flex-1">
-                  <p class="text-sm font-medium text-slate-800 dark:text-slate-100">{{ cat.name }}</p>
-                  <p class="text-xs text-slate-400 dark:text-slate-500">{{ cat.count }} report{{ cat.count === 1 ? "" : "s" }}</p>
-                </div>
-                <UIcon name="i-heroicons-chevron-right" class="h-4 w-4 text-slate-300" :class="categoryFilter === cat.name ? 'text-blue-400' : ''" />
-              </button>
-            </div>
-          </div>
-
-          <!-- Quick Stats -->
-          <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-              <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Quick Stats</h2>
-              <p class="text-xs text-slate-400 dark:text-slate-500">{{ selectedLabel }}</p>
-            </div>
-            <div class="divide-y divide-slate-50 dark:divide-slate-800 px-5">
-              <!-- Downtime -->
-              <div class="flex items-center justify-between py-3">
-                <div>
-                  <span class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                    <UIcon name="i-heroicons-exclamation-triangle" class="h-4 w-4 text-red-400" />
-                    Unplanned Downtime
-                  </span>
-                  <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">This month</p>
-                </div>
-                <span class="font-semibold text-slate-900 dark:text-slate-100">{{ totalDowntimeHrs.toFixed(1) }}h</span>
-              </div>
-              <!-- Bales -->
-              <div class="flex items-center justify-between py-3">
-                <div>
-                  <span class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                    <UIcon name="i-heroicons-cube" class="h-4 w-4 text-amber-400" />
-                    Bales Lost
-                  </span>
-                  <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">At historical $/lb rates</p>
-                </div>
-                <div class="text-right">
-                  <p class="font-semibold text-slate-900 dark:text-slate-100">{{ balesStats.bales.toLocaleString() }}</p>
-                  <p class="text-xs text-slate-400 dark:text-slate-500">{{ fmtCurrency(balesStats.value) }}</p>
-                </div>
-              </div>
-              <!-- PM -->
-              <div class="flex items-center justify-between py-3">
-                <span class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                  <UIcon name="i-heroicons-calendar-days" class="h-4 w-4 text-purple-400" />
-                  PM Cost
-                </span>
-                <span class="font-semibold text-slate-900 dark:text-slate-100">{{ fmtCurrency(pmCost) }}</span>
-              </div>
-              <!-- Corrective -->
-              <div class="flex items-center justify-between py-3">
-                <span class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                  <UIcon name="i-heroicons-wrench" class="h-4 w-4 text-blue-400" />
-                  Corrective Cost
-                </span>
-                <span class="font-semibold text-slate-900 dark:text-slate-100">{{ fmtCurrency(correctiveCost) }}</span>
-              </div>
-              <!-- Budget -->
-              <div class="flex items-center justify-between py-3">
-                <span class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                  <UIcon name="i-heroicons-banknotes" class="h-4 w-4 text-green-400" />
-                  Budget
-                </span>
-                <div class="text-right">
-                  <UBadge :color="budgetVariance >= 0 ? 'success' : 'error'" variant="soft" size="xs">
-                    {{ budgetVariance >= 0 ? "Under" : "Over" }} {{ fmtCurrency(Math.abs(budgetVariance)) }}
-                  </UBadge>
-                </div>
-              </div>
-            </div>
-          </div>
-
-        </div>
-      </div>
-
-    </template>
+    </section>
 
     <!-- ═══════════════════════════════════════════════════════════ -->
-    <!-- Asset Analysis tab                                          -->
+    <!-- Budget year                                                 -->
     <!-- ═══════════════════════════════════════════════════════════ -->
-    <template v-else-if="activeReportTab === 'asset'">
-
-      <!-- Asset selector -->
-      <div class="flex items-center gap-4">
-        <UIcon name="i-heroicons-cube" class="h-5 w-5 shrink-0 text-slate-400 dark:text-slate-500" />
-        <div class="w-full max-w-sm">
-          <USelect
-            v-model="selectedAssetId"
-            :items="assetSelectOptions"
-            placeholder="Select an asset…"
-            class="w-full"
-          />
-        </div>
-        <p v-if="selectedAssetObj" class="text-xs text-slate-400 dark:text-slate-500">
-          {{ assetDowntimes.length }} downtime events · {{ assetWorkOrders.length }} work orders
-        </p>
+    <section v-else-if="activeReportTab === 'budget'" class="space-y-8">
+      <div class="max-w-3xl">
+        <h1 class="font-display text-[26px] font-semibold leading-tight sm:text-[30px]" :class="budgetOver ? 'text-down' : 'text-ink'">{{ budgetHeadline }}</h1>
+        <p class="mt-2 text-[15px] leading-relaxed text-ink-2">{{ budgetSubline }}</p>
       </div>
 
-      <!-- Empty state -->
-      <div v-if="!selectedAssetId" class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-20 text-slate-400 dark:text-slate-500">
-        <UIcon name="i-heroicons-chart-bar-square" class="h-10 w-10" />
-        <p class="text-sm font-medium">Select an asset above to view its analysis</p>
-        <p class="text-xs">Downtime history, availability trend, lifetime cost and work order breakdown</p>
-      </div>
-
-      <!-- Asset detail panels -->
-      <template v-else-if="selectedAssetObj">
-
-        <!-- ── Asset header card ─────────────────────────────────── -->
-        <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <div class="flex items-start gap-5 border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-600">
-              <UIcon name="i-heroicons-cube" class="h-6 w-6 text-white" />
-            </div>
-            <div class="flex-1 min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">{{ selectedAssetObj.asset_id }}</h2>
-                <UBadge v-if="selectedAssetObj.alias" color="neutral" variant="soft" size="sm">{{ selectedAssetObj.alias }}</UBadge>
-                <UBadge :color="assetStatusColor(selectedAssetObj.status)" variant="soft" size="sm" class="capitalize">{{ selectedAssetObj.status.replace('_', ' ') }}</UBadge>
-                <UBadge color="neutral" variant="outline" size="sm" class="capitalize">{{ selectedAssetObj.category }}</UBadge>
-              </div>
-              <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{{ selectedAssetObj.manufacturer }}{{ selectedAssetObj.model_no ? ' · ' + selectedAssetObj.model_no : '' }}{{ selectedAssetObj.yr ? ' · ' + selectedAssetObj.yr : '' }}</p>
-            </div>
-          </div>
-          <div class="grid grid-cols-2 gap-x-6 gap-y-3 px-6 py-4 sm:grid-cols-4">
-            <div v-if="selectedAssetObj.serial_no">
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Serial No</p>
-              <p class="mt-0.5 text-sm text-slate-700 dark:text-slate-300">{{ selectedAssetObj.serial_no }}</p>
-            </div>
-            <div>
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Ownership</p>
-              <p class="mt-0.5 text-sm capitalize text-slate-700 dark:text-slate-300">{{ selectedAssetObj.owned }}</p>
-            </div>
-            <div v-if="selectedAssetObj.date_in_service">
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">In Service</p>
-              <p class="mt-0.5 text-sm text-slate-700 dark:text-slate-300">{{ selectedAssetObj.date_in_service }}</p>
-            </div>
-            <div v-if="selectedAssetObj.location_id">
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Location</p>
-              <p class="mt-0.5 text-sm text-slate-700 dark:text-slate-300">{{ locationMap[selectedAssetObj.location_id] ?? selectedAssetObj.location_id }}</p>
-            </div>
-            <div>
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Availability (30d)</p>
-              <p class="mt-0.5 text-sm font-semibold" :class="assetAvailability30d >= 90 ? 'text-green-600' : assetAvailability30d >= 75 ? 'text-amber-600' : 'text-red-600'">
-                {{ assetAvailability30d }}%
-              </p>
-            </div>
-            <div v-if="selectedAssetModel?.bale_time" class="sm:col-span-2">
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Bale Specs</p>
-              <p class="mt-0.5 text-sm text-slate-700 dark:text-slate-300">{{ selectedAssetModel.bale_time }} min/bale · {{ selectedAssetModel.bale_weight }} lb/bale</p>
-            </div>
-            <div v-if="selectedAssetObj.notes" class="sm:col-span-4">
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Notes</p>
-              <p class="mt-0.5 text-sm text-slate-600 dark:text-slate-300">{{ selectedAssetObj.notes }}</p>
-            </div>
+      <div class="rounded-md border border-rule bg-panel">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-5 py-3">
+          <h2 class="text-sm font-medium">Spend by month, {{ spendChartMonths[0]?.label }} to {{ spendChartMonths[spendChartMonths.length - 1]?.label }}</h2>
+          <div class="flex items-center gap-4 text-xs text-ink-2">
+            <span class="flex items-center gap-1.5"><span class="inline-block w-4 border-t-2 border-dashed border-ink-2" />Budget</span>
+            <span class="flex items-center gap-1.5"><span class="inline-block h-0.5 w-4 bg-plan" />Invoiced</span>
           </div>
         </div>
-
-        <!-- ── KPI cards ─────────────────────────────────────────── -->
-        <div class="grid grid-cols-2 gap-4 lg:grid-cols-3">
-          <!-- Lifetime WO cost -->
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Lifetime WO Cost</p>
-            <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ fmtCurrency(lifetimeCostWO) }}</p>
-            <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ assetWorkOrders.length }} work orders total</p>
-          </div>
-          <!-- Lifetime downtime -->
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Lifetime Downtime</p>
-            <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ lifetimeDowntimeHrs.toFixed(1) }}<span class="ml-0.5 text-sm font-medium text-slate-400 dark:text-slate-500">h</span></p>
-            <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ assetDowntimes.length }} events recorded</p>
-          </div>
-          <!-- 12m avg availability -->
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <p class="text-xs font-medium text-slate-500 dark:text-slate-400">12m Avg Availability</p>
-            <p class="mt-1.5 text-2xl font-bold" :class="avg12mAvailability >= 90 ? 'text-green-600' : avg12mAvailability >= 75 ? 'text-amber-600' : 'text-red-600'">
-              {{ avg12mAvailability }}%
-            </p>
-            <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ assetShiftHours }}h/day scheduled</p>
-          </div>
-        </div>
-
-        <!-- ── Charts row ─────────────────────────────────────────── -->
-        <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
-
-          <!-- Downtime history -->
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <h3 class="mb-4 text-sm font-semibold text-slate-900 dark:text-slate-100">Downtime History — Last 12 Months</h3>
-            <ClientOnly>
-              <apexchart
-                type="bar"
-                height="220"
-                :options="dtBarOpts"
-                :series="[{ name: 'Downtime Hours', data: assetMonthlyDowntime }]"
-              />
-            </ClientOnly>
-          </div>
-
-          <!-- Availability trend -->
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <h3 class="mb-4 text-sm font-semibold text-slate-900 dark:text-slate-100">Availability Trend — Last 12 Months</h3>
-            <ClientOnly>
-              <apexchart
-                type="line"
-                height="220"
-                :options="availLineOpts"
-                :series="[{ name: 'Availability %', data: assetMonthlyAvailability }]"
-              />
-            </ClientOnly>
-          </div>
-
-          <!-- MTTR -->
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <h3 class="mb-1 text-sm font-semibold text-slate-900 dark:text-slate-100">MTTR — Last 12 Months</h3>
-            <p class="mb-4 text-xs text-slate-400 dark:text-slate-500">Mean time to repair per failure event (unplanned only)</p>
-            <ClientOnly>
-              <apexchart
-                type="line"
-                height="220"
-                :options="mttrLineOpts"
-                :series="[{ name: 'MTTR (hrs)', data: assetMonthlyMTTR }]"
-              />
-            </ClientOnly>
-          </div>
-
-          <!-- MTBF -->
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <h3 class="mb-1 text-sm font-semibold text-slate-900 dark:text-slate-100">MTBF — Last 12 Months</h3>
-            <p class="mb-4 text-xs text-slate-400 dark:text-slate-500">Mean time between failures based on scheduled operating hours</p>
-            <ClientOnly>
-              <apexchart
-                type="line"
-                height="220"
-                :options="mtbfLineOpts"
-                :series="[{ name: 'MTBF (hrs)', data: assetMonthlyMTBF }]"
-              />
-            </ClientOnly>
-          </div>
-
-        </div>
-
-        <!-- ── Bottom row: WO summary + baler ────────────────────── -->
-        <div class="grid grid-cols-1 gap-5" :class="isBaler ? 'lg:grid-cols-2' : ''">
-
-          <!-- Work order summary -->
-          <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-              <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Work Order Summary</h3>
-              <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">
-                {{ woOpen }} open · {{ woCompleted }} completed
-              </p>
-            </div>
-            <div v-if="woByType.length" class="divide-y divide-slate-50 dark:divide-slate-800">
-              <div
-                v-for="row in woByType"
-                :key="row.type"
-                class="flex items-center gap-4 px-5 py-3"
-              >
-                <UBadge :color="woTypeColor(row.type)" variant="soft" size="sm" class="w-28 shrink-0 capitalize justify-center">
-                  {{ row.type }}
-                </UBadge>
-                <div class="flex-1 text-sm text-slate-700 dark:text-slate-300">
-                  {{ row.count }} WO{{ row.count !== 1 ? 's' : '' }}
-                </div>
-                <div class="text-right text-sm">
-                  <p class="font-medium text-slate-900 dark:text-slate-100">{{ fmtCurrency(row.cost) }}</p>
-                  <p class="text-xs text-slate-400 dark:text-slate-500">{{ row.hours.toFixed(0) }}h</p>
-                </div>
-              </div>
-            </div>
-            <div v-else class="flex flex-col items-center gap-2 py-10 text-slate-400 dark:text-slate-500">
-              <UIcon name="i-heroicons-clipboard-document-list" class="h-7 w-7" />
-              <p class="text-sm">No work orders recorded for this asset</p>
-            </div>
-          </div>
-
-          <!-- Baler performance (balers only) -->
-          <div v-if="isBaler && assetBalesStats" class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-              <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Baler Performance</h3>
-              <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">Lifetime bale loss from downtime events</p>
-            </div>
-            <div class="space-y-4 px-5 py-5">
-              <div class="flex items-center justify-between rounded-lg bg-amber-50 dark:bg-amber-500/10 px-4 py-4">
-                <div class="flex items-center gap-3">
-                  <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-500/20">
-                    <UIcon name="i-heroicons-cube" class="h-5 w-5 text-amber-600 dark:text-amber-400" />
-                  </div>
-                  <div>
-                    <p class="text-xs font-medium uppercase tracking-wide text-amber-700 dark:text-amber-400">Lifetime Bales Lost</p>
-                    <p class="mt-0.5 text-2xl font-bold text-amber-900 dark:text-amber-300">{{ assetBalesStats.bales.toLocaleString() }}</p>
-                    <p v-if="assetBalesAvgPerMonth" class="mt-0.5 text-xs text-amber-600 dark:text-amber-400">avg {{ assetBalesAvgPerMonth.bales.toLocaleString() }} / month</p>
-                  </div>
-                </div>
-                <ClientOnly>
-                  <apexchart type="line" width="96" height="50" :options="sparkOpts('#f59e0b')" :series="[{ data: assetMonthlyBales }]" />
-                </ClientOnly>
-              </div>
-              <div class="flex items-center justify-between rounded-lg bg-red-50 dark:bg-red-500/10 px-4 py-4">
-                <div class="flex items-center gap-3">
-                  <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-100 dark:bg-red-500/20">
-                    <UIcon name="i-heroicons-banknotes" class="h-5 w-5 text-red-600 dark:text-red-400" />
-                  </div>
-                  <div>
-                    <p class="text-xs font-medium uppercase tracking-wide text-red-700 dark:text-red-400">Estimated Value Lost</p>
-                    <p class="mt-0.5 text-2xl font-bold text-red-900 dark:text-red-300">{{ fmtCurrency(assetBalesStats.value) }}</p>
-                    <p v-if="assetBalesAvgPerMonth" class="mt-0.5 text-xs text-red-600 dark:text-red-400">avg {{ fmtCurrency(assetBalesAvgPerMonth.value) }} / month</p>
-                  </div>
-                </div>
-                <ClientOnly>
-                  <apexchart type="line" width="96" height="50" :options="sparkOpts('#ef4444')" :series="[{ data: assetMonthlyBaleValue }]" />
-                </ClientOnly>
-              </div>
-              <p class="text-xs text-slate-400 dark:text-slate-500">Calculated using historical commodity rates at each downtime event date.</p>
-            </div>
-          </div>
-
-        </div>
-
-        <!-- ── Cost vs expected earnings (balers only) ─────────────── -->
-        <div v-if="isBaler" class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-            <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Cost vs Expected Earnings</h3>
-            <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">
-              Monthly average over last {{ assetCostVsEarnings?.monthsInService ?? 12 }} month{{ assetCostVsEarnings?.monthsInService === 1 ? '' : 's' }} · work order actual cost vs bale production value
-            </p>
-          </div>
-
-          <div v-if="!assetCostVsEarnings" class="flex flex-col items-center gap-2 py-10 text-slate-400 dark:text-slate-500">
-            <UIcon name="i-heroicons-exclamation-circle" class="h-7 w-7" />
-            <p class="text-sm">Set bale time and bale weight on this asset's model to see expected earnings.</p>
-          </div>
-
-          <div v-else class="space-y-4 px-5 py-5">
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div class="rounded-lg bg-slate-50 dark:bg-slate-800/60 px-4 py-4">
-                <p class="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Avg Monthly Maintenance Cost</p>
-                <p class="mt-1 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ fmtCurrency(assetCostVsEarnings.avgCost) }}<span class="ml-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">JMD</span></p>
-                <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">Work order actual cost, by date completed</p>
-              </div>
-              <div class="rounded-lg bg-emerald-50 dark:bg-emerald-500/10 px-4 py-4">
-                <p class="text-xs font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Expected Earnings – Full Schedule</p>
-                <p class="mt-1 text-2xl font-bold text-emerald-900 dark:text-emerald-300">{{ fmtCurrency(assetCostVsEarnings.avgEarnFull) }}<span class="ml-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">USD</span></p>
-                <p class="mt-0.5 text-xs text-emerald-600 dark:text-emerald-400">~{{ assetCostVsEarnings.avgBalesFull.toLocaleString() }} bales / month</p>
-              </div>
-              <div class="rounded-lg bg-blue-50 dark:bg-blue-500/10 px-4 py-4">
-                <p class="text-xs font-medium uppercase tracking-wide text-blue-700 dark:text-blue-400">Expected Earnings – Schedule − Downtime</p>
-                <p class="mt-1 text-2xl font-bold text-blue-900 dark:text-blue-300">{{ fmtCurrency(assetCostVsEarnings.avgEarnNet) }}<span class="ml-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400">USD</span></p>
-                <p class="mt-0.5 text-xs text-blue-600 dark:text-blue-400">~{{ assetCostVsEarnings.avgBalesNet.toLocaleString() }} bales / month</p>
-              </div>
-            </div>
-
-            <p class="text-xs text-slate-400 dark:text-slate-500">Maintenance cost is in Jamaican dollars (JMD); earnings are in US dollars (USD) — not directly comparable. Rates use the commodity rate in effect at each month's end; current month is to date.</p>
-          </div>
-        </div>
-
-      </template>
-    </template>
-
-    <!-- ═══════════════════════════════════════════════════════════ -->
-    <!-- Location Analysis tab                                       -->
-    <!-- ═══════════════════════════════════════════════════════════ -->
-    <template v-else-if="activeReportTab === 'location'">
-
-      <!-- Location selector -->
-      <div class="flex items-center gap-4">
-        <UIcon name="i-heroicons-map-pin" class="h-5 w-5 shrink-0 text-slate-400 dark:text-slate-500" />
-        <div class="w-full max-w-sm">
-          <USelect
-            v-model="selectedLocationId"
-            :items="locationSelectOptions"
-            placeholder="Select a location…"
-            class="w-full"
-          />
-        </div>
-        <p v-if="selectedLocationObj || allLocationsSelected" class="text-xs text-slate-400 dark:text-slate-500">
-          {{ locationAssets.length }} asset{{ locationAssets.length !== 1 ? 's' : '' }} ·
-          {{ locationDowntimes.length }} downtime events ·
-          {{ locationWorkOrders.length }} work orders
-        </p>
-      </div>
-
-      <!-- Empty state -->
-      <div v-if="!selectedLocationId" class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-20 text-slate-400 dark:text-slate-500">
-        <UIcon name="i-heroicons-building-office-2" class="h-10 w-10" />
-        <p class="text-sm font-medium">Select a location above to view combined asset performance</p>
-        <p class="text-xs">Downtime history, availability trend, lifetime cost and work order breakdown across all assets</p>
-      </div>
-
-      <!-- Location detail panels -->
-      <template v-else-if="selectedLocationObj || allLocationsSelected">
-
-        <!-- ── Location header card ──────────────────────────────── -->
-        <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <div class="flex items-start gap-5 border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-600">
-              <UIcon name="i-heroicons-map-pin" class="h-6 w-6 text-white" />
-            </div>
-            <div class="flex-1 min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">{{ allLocationsSelected ? 'All Locations' : selectedLocationObj.name }}</h2>
-                <UBadge v-if="selectedLocationObj" color="neutral" variant="soft" size="sm">{{ locTypLabel(selectedLocationObj.typ) }}</UBadge>
-                <UBadge v-else color="neutral" variant="soft" size="sm">{{ locations?.length ?? 0 }} locations</UBadge>
-              </div>
-              <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{{ allLocationsSelected ? 'Aggregated across every depot & redemption centre' : selectedLocationObj.parish }}</p>
-            </div>
-          </div>
-          <div class="grid grid-cols-2 gap-x-6 gap-y-3 px-6 py-4 sm:grid-cols-4">
-            <template v-if="selectedLocationObj">
-              <div>
-                <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Supervisor</p>
-                <p class="mt-0.5 text-sm text-slate-700 dark:text-slate-300">{{ selectedLocationObj.supervisor }}</p>
-              </div>
-              <div>
-                <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Contact</p>
-                <p class="mt-0.5 text-sm text-slate-700 dark:text-slate-300">{{ selectedLocationObj.contact_no }}</p>
-              </div>
-            </template>
-            <div v-else>
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Locations</p>
-              <p class="mt-0.5 text-sm text-slate-700 dark:text-slate-300">{{ locations?.length ?? 0 }}</p>
-            </div>
-            <div>
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Total Assets</p>
-              <p class="mt-0.5 text-sm text-slate-700 dark:text-slate-300">{{ locationAssets.length }}</p>
-            </div>
-            <div>
-              <p class="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">Active Assets</p>
-              <p class="mt-0.5 text-sm text-slate-700 dark:text-slate-300">{{ locationAssets.filter(a => a.status === 'operational').length }}</p>
-            </div>
-          </div>
-        </div>
-
-        <!-- ── KPI cards ─────────────────────────────────────────── -->
-        <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Lifetime WO Cost</p>
-            <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ fmtCurrency(locationCostWO) }}</p>
-            <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ locationWorkOrders.length }} work orders total</p>
-          </div>
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Invoice Spend</p>
-            <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ fmtCurrency(locationCostInv) }}</p>
-            <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ locationInvoices.length }} invoices linked</p>
-          </div>
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Lifetime Downtime</p>
-            <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ locationLifetimeDowntime.toFixed(1) }}<span class="ml-0.5 text-sm font-medium text-slate-400 dark:text-slate-500">h</span></p>
-            <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ locationDowntimes.length }} events recorded</p>
-          </div>
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <p class="text-xs font-medium text-slate-500 dark:text-slate-400">12m Avg Availability</p>
-            <p class="mt-1.5 text-2xl font-bold" :class="locationAvg12mAvailability >= 90 ? 'text-green-600' : locationAvg12mAvailability >= 75 ? 'text-amber-600' : 'text-red-600'">
-              {{ locationAvg12mAvailability }}%
-            </p>
-            <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">Combined across {{ locationAssets.length }} assets</p>
-          </div>
-        </div>
-
-        <!-- ── Charts ────────────────────────────────────────────── -->
-        <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <h3 class="mb-4 text-sm font-semibold text-slate-900 dark:text-slate-100">Combined Downtime — Last 12 Months</h3>
-            <ClientOnly>
-              <apexchart type="bar" height="220" :options="dtBarOpts" :series="[{ name: 'Downtime Hours', data: locationMonthlyDowntime }]" />
-            </ClientOnly>
-          </div>
-          <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <h3 class="mb-4 text-sm font-semibold text-slate-900 dark:text-slate-100">Combined Availability — Last 12 Months</h3>
-            <ClientOnly>
-              <apexchart type="line" height="220" :options="availLineOpts" :series="[{ name: 'Availability %', data: locationMonthlyAvailability }]" />
-            </ClientOnly>
-          </div>
-        </div>
-
-        <!-- ── WO summary + baler ─────────────────────────────────── -->
-        <div class="grid grid-cols-1 gap-5" :class="locationHasBalers ? 'lg:grid-cols-2' : ''">
-
-          <!-- Work order summary -->
-          <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-              <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Work Order Summary</h3>
-              <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">{{ locationWoOpen }} open · {{ locationWoCompleted }} completed</p>
-            </div>
-            <div v-if="locationWoByType.length" class="divide-y divide-slate-50 dark:divide-slate-800">
-              <div v-for="row in locationWoByType" :key="row.type" class="flex items-center gap-4 px-5 py-3">
-                <UBadge :color="woTypeColor(row.type)" variant="soft" size="sm" class="w-28 shrink-0 capitalize justify-center">{{ row.type }}</UBadge>
-                <div class="flex-1 text-sm text-slate-700 dark:text-slate-300">{{ row.count }} WO{{ row.count !== 1 ? 's' : '' }}</div>
-                <div class="text-right text-sm">
-                  <p class="font-medium text-slate-900 dark:text-slate-100">{{ fmtCurrency(row.cost) }}</p>
-                  <p class="text-xs text-slate-400 dark:text-slate-500">{{ row.hours.toFixed(0) }}h</p>
-                </div>
-              </div>
-            </div>
-            <div v-else class="flex flex-col items-center gap-2 py-10 text-slate-400 dark:text-slate-500">
-              <UIcon name="i-heroicons-clipboard-document-list" class="h-7 w-7" />
-              <p class="text-sm">No work orders recorded for this location</p>
-            </div>
-          </div>
-
-          <!-- Baler performance (locations with balers) -->
-          <div v-if="locationHasBalers && locationBalesStats" class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-              <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Baler Performance</h3>
-              <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">
-                {{ locationAssets.filter(a => a.category === 'baler').length }} baler{{ locationAssets.filter(a => a.category === 'baler').length !== 1 ? 's' : '' }} {{ allLocationsSelected ? 'across all locations' : 'at this location' }} — lifetime bale loss
-              </p>
-            </div>
-            <div class="space-y-4 px-5 py-5">
-              <div class="flex items-center justify-between rounded-lg bg-amber-50 dark:bg-amber-500/10 px-4 py-4">
-                <div class="flex items-center gap-3">
-                  <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-500/20">
-                    <UIcon name="i-heroicons-cube" class="h-5 w-5 text-amber-600 dark:text-amber-400" />
-                  </div>
-                  <div>
-                    <p class="text-xs font-medium uppercase tracking-wide text-amber-700 dark:text-amber-400">Lifetime Bales Lost</p>
-                    <p class="mt-0.5 text-2xl font-bold text-amber-900 dark:text-amber-300">{{ locationBalesStats.bales.toLocaleString() }}</p>
-                    <p v-if="locationBalesAvgPerMonth" class="mt-0.5 text-xs text-amber-600 dark:text-amber-400">avg {{ locationBalesAvgPerMonth.bales.toLocaleString() }} / month</p>
-                  </div>
-                </div>
-                <ClientOnly>
-                  <apexchart type="line" width="96" height="50" :options="sparkOpts('#f59e0b')" :series="[{ data: locationMonthlyBales }]" />
-                </ClientOnly>
-              </div>
-              <div class="flex items-center justify-between rounded-lg bg-red-50 dark:bg-red-500/10 px-4 py-4">
-                <div class="flex items-center gap-3">
-                  <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-100 dark:bg-red-500/20">
-                    <UIcon name="i-heroicons-banknotes" class="h-5 w-5 text-red-600 dark:text-red-400" />
-                  </div>
-                  <div>
-                    <p class="text-xs font-medium uppercase tracking-wide text-red-700 dark:text-red-400">Estimated Value Lost</p>
-                    <p class="mt-0.5 text-2xl font-bold text-red-900 dark:text-red-300">{{ fmtCurrency(locationBalesStats.value) }}</p>
-                    <p v-if="locationBalesAvgPerMonth" class="mt-0.5 text-xs text-red-600 dark:text-red-400">avg {{ fmtCurrency(locationBalesAvgPerMonth.value) }} / month</p>
-                  </div>
-                </div>
-                <ClientOnly>
-                  <apexchart type="line" width="96" height="50" :options="sparkOpts('#ef4444')" :series="[{ data: locationMonthlyBaleValue }]" />
-                </ClientOnly>
-              </div>
-              <p class="text-xs text-slate-400 dark:text-slate-500">Calculated using historical commodity rates at each downtime event date.</p>
-            </div>
-          </div>
-
-        </div>
-
-        <!-- ── Asset list at location (per-location only) ─────────── -->
-        <div v-if="selectedLocationObj" class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-            <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Assets at this Location</h3>
-          </div>
-          <div class="divide-y divide-slate-50 dark:divide-slate-800">
-            <button
-              v-for="asset in locationAssets"
-              :key="asset.asset_id"
-              class="flex w-full items-center gap-4 px-5 py-3 text-left transition-colors hover:bg-blue-50 dark:hover:bg-blue-500/10"
-              @click="selectedAssetId = asset.asset_id; activeReportTab = 'asset'"
-            >
-              <div class="flex-1 min-w-0">
-                <p class="text-sm font-medium text-slate-900 dark:text-slate-100">{{ asset.asset_id }}<span v-if="asset.alias" class="ml-1.5 text-xs font-normal text-slate-400 dark:text-slate-500">{{ asset.alias }}</span></p>
-                <p class="text-xs text-slate-400 dark:text-slate-500 capitalize">{{ asset.manufacturer }}{{ asset.model_no ? ' · ' + asset.model_no : '' }} · {{ asset.category }}</p>
-              </div>
-              <UBadge :color="assetStatusColor(asset.status)" variant="soft" size="sm" class="capitalize shrink-0">{{ asset.status.replace('_', ' ') }}</UBadge>
-              <UIcon name="i-heroicons-arrow-right" class="h-4 w-4 shrink-0 text-slate-300" />
-            </button>
-          </div>
-        </div>
-
-      </template>
-    </template>
-
-    <!-- ═══════════════════════════════════════════════════════════ -->
-    <!-- Downtime Analysis tab                                        -->
-    <!-- ═══════════════════════════════════════════════════════════ -->
-    <template v-else-if="activeReportTab === 'downtime'">
-
-      <!-- Date filter row (reuses existing selectedDays) -->
-      <div class="flex items-center gap-3">
-        <div class="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 shadow-sm">
-          <UIcon name="i-heroicons-calendar" class="h-4 w-4 text-slate-400 dark:text-slate-500" />
-          <select v-model="selectedDays" class="bg-transparent text-sm text-slate-700 dark:text-slate-300 focus:outline-none">
-            <option v-for="opt in timelineOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-        </div>
-        <span class="text-xs text-slate-400 dark:text-slate-500">{{ selectedLabel }}</span>
-      </div>
-
-      <!-- ── KPI row ─────────────────────────────────────────────── -->
-      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Total Downtime</p>
-          <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ dtTotalHours.toFixed(1) }}<span class="ml-0.5 text-sm font-medium text-slate-400 dark:text-slate-500">h</span></p>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">Planned + unplanned</p>
-        </div>
-        <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Unplanned Downtime</p>
-          <p class="mt-1.5 text-2xl font-bold text-red-600">{{ dtUnplannedHours.toFixed(1) }}<span class="ml-0.5 text-sm font-medium text-red-300">h</span></p>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ dtUnplannedEvents }} failure events</p>
-        </div>
-        <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Repeat Failures</p>
-          <p class="mt-1.5 text-2xl font-bold text-amber-600">{{ dtRepeatFailures }}</p>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">Same-cause recurrences</p>
-        </div>
-        <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Avg Time to Repair</p>
-          <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">
-            {{ dtUnplannedEvents > 0 ? (dtUnplannedHours / dtUnplannedEvents).toFixed(1) : '—' }}<span v-if="dtUnplannedEvents > 0" class="ml-0.5 text-sm font-medium text-slate-400 dark:text-slate-500">h</span>
-          </p>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">MTTR (unplanned)</p>
-        </div>
-      </div>
-
-      <!-- ── 12-month downtime trend ───────────────────────────────── -->
-      <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-          <div>
-            <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">12-Month Downtime Trend</h2>
-            <p class="text-xs text-slate-400 dark:text-slate-500">{{ analysisMonths[0]?.label }} – {{ analysisMonths[analysisMonths.length - 1]?.label }} · unplanned downtime hours, avg hours per event and failure events, fleet-wide</p>
-          </div>
-          <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-red-50 dark:bg-red-500/10">
-            <UIcon name="i-heroicons-chart-bar" class="h-4 w-4 text-red-500 dark:text-red-400" />
-          </div>
-        </div>
-        <div class="p-5">
-          <ClientOnly>
-            <apexchart type="line" height="260" :options="dtTrendOptions" :series="dtTrendSeries" />
-            <template #fallback>
-              <div class="flex h-[260px] items-center justify-center text-sm text-slate-400 dark:text-slate-500">Loading chart…</div>
-            </template>
-          </ClientOnly>
-        </div>
-      </div>
-
-      <!-- ── Pareto + Top Assets ────────────────────────────────── -->
-      <div class="grid grid-cols-1 gap-5 lg:grid-cols-3">
-
-        <!-- Pareto chart (2/3 width) -->
-        <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700 lg:col-span-2">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-            <div>
-              <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">Failure Drivers — Pareto Analysis</h2>
-              <p class="text-xs text-slate-400 dark:text-slate-500">Unplanned downtime hours by cause, sorted by impact</p>
-            </div>
-            <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-orange-50 dark:bg-orange-500/10">
-              <UIcon name="i-heroicons-chart-bar-square" class="h-4 w-4 text-orange-500 dark:text-orange-400" />
-            </div>
-          </div>
-          <div class="p-5">
-            <div v-if="paretoDtData.length === 0" class="flex h-48 items-center justify-center text-sm text-slate-400 dark:text-slate-500">
-              No unplanned downtime events in this period.
-            </div>
-            <ClientOnly v-else>
-              <apexchart type="line" height="260" :options="paretoDtOptions" :series="paretoDtSeries" />
-              <template #fallback>
-                <div class="flex h-[260px] items-center justify-center text-sm text-slate-400 dark:text-slate-500">Loading chart…</div>
-              </template>
-            </ClientOnly>
-          </div>
-          <!-- Cause breakdown table -->
-          <div v-if="paretoDtData.length" class="border-t border-slate-100 dark:border-slate-800">
-            <div class="divide-y divide-slate-50 dark:divide-slate-800">
-              <div v-for="(row, i) in paretoDtData" :key="row.id" class="flex items-center gap-4 px-5 py-2.5">
-                <span class="w-5 shrink-0 text-center text-xs font-bold text-slate-400 dark:text-slate-500">{{ i + 1 }}</span>
-                <div class="min-w-0 flex-1">
-                  <p class="text-sm font-medium text-slate-800 dark:text-slate-100">{{ row.name }}</p>
-                  <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                    <div class="h-1.5 rounded-full bg-orange-400" :style="{ width: row.cumPct - (i > 0 ? paretoDtData[i-1].cumPct : 0) + '%' }" />
-                  </div>
-                </div>
-                <div class="shrink-0 text-right">
-                  <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ row.hours.toFixed(1) }}h</p>
-                  <p class="text-xs text-slate-400 dark:text-slate-500">{{ row.events }} event{{ row.events !== 1 ? 's' : '' }}</p>
-                </div>
-                <span class="w-10 shrink-0 text-right text-xs font-medium text-slate-400 dark:text-slate-500">{{ row.cumPct }}%</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Top Offending Assets (1/3 width) -->
-        <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-            <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">Top Offending Assets</h2>
-            <p class="text-xs text-slate-400 dark:text-slate-500">By unplanned downtime hours</p>
-          </div>
-          <div v-if="topOffendingAssets.length === 0" class="flex h-48 items-center justify-center text-sm text-slate-400 dark:text-slate-500">
-            No data in this period.
-          </div>
-          <div v-else class="divide-y divide-slate-50 dark:divide-slate-800">
-            <button
-              v-for="(asset, i) in topOffendingAssets"
-              :key="asset.id"
-              class="flex w-full items-start gap-3 px-5 py-3 text-left transition-colors hover:bg-blue-50 dark:hover:bg-blue-500/10"
-              @click="selectedAssetId = asset.id; activeReportTab = 'asset'"
-            >
-              <!-- Rank -->
-              <span
-                class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
-                :class="i === 0 ? 'bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400' : i === 1 ? 'bg-orange-100 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400' : i === 2 ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'"
-              >{{ i + 1 }}</span>
-              <!-- Info -->
-              <div class="min-w-0 flex-1">
-                <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ asset.id }}</p>
-                <div class="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                  <div
-                    class="h-1.5 rounded-full"
-                    :class="i === 0 ? 'bg-red-400' : i === 1 ? 'bg-orange-400' : 'bg-amber-300'"
-                    :style="{ width: asset.pct + '%' }"
-                  />
-                </div>
-                <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">{{ asset.events }} event{{ asset.events !== 1 ? 's' : '' }}<span v-if="asset.repeats"> · {{ asset.repeats }} repeat{{ asset.repeats !== 1 ? 's' : '' }}</span></p>
-              </div>
-              <!-- Hours -->
-              <div class="shrink-0 text-right">
-                <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ asset.hours }}h</p>
-                <p class="text-xs text-slate-400 dark:text-slate-500">{{ asset.pct }}%</p>
-              </div>
-              <UIcon name="i-heroicons-arrow-right" class="mt-1 h-3.5 w-3.5 shrink-0 text-slate-300" />
-            </button>
-          </div>
-        </div>
-
-      </div>
-
-    </template>
-
-    <!-- ═══════════════════════════════════════════════════════════ -->
-    <!-- Budget & Spend tab                                          -->
-    <!-- ═══════════════════════════════════════════════════════════ -->
-    <template v-else-if="activeReportTab === 'budget'">
-
-      <!-- Financial year + location filter -->
-      <div class="flex items-center gap-3">
-        <div class="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 shadow-sm">
-          <UIcon name="i-heroicons-calendar" class="h-4 w-4 text-slate-400 dark:text-slate-500" />
-          <select v-model="selectedFY" class="bg-transparent text-sm text-slate-700 dark:text-slate-300 focus:outline-none">
-            <option v-for="fy in fyOptions" :key="fy" :value="fy">{{ fy }}</option>
-          </select>
-        </div>
-        <div class="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 shadow-sm">
-          <UIcon name="i-heroicons-map-pin" class="h-4 w-4 text-slate-400 dark:text-slate-500" />
-          <select v-model="selectedSpendLocationId" class="bg-transparent text-sm text-slate-700 dark:text-slate-300 focus:outline-none">
-            <option v-for="opt in spendLocationOptions" :key="opt.value ?? 'all'" :value="opt.value">{{ opt.label }}</option>
-          </select>
-        </div>
-        <span class="text-xs text-slate-400 dark:text-slate-500">{{ spendChartMonths[0]?.label }} – {{ spendChartMonths[spendChartMonths.length - 1]?.label }}</span>
-      </div>
-
-      <!-- ── KPI row ─────────────────────────────────────────────── -->
-      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">PO Value</p>
-          <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ fmtMoney(periodPOValue) }}</p>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ fyFilteredPOs.length }} purchase order{{ fyFilteredPOs.length !== 1 ? 's' : '' }}</p>
-          <p v-if="fySharedPOs.length" class="mt-1 text-[11px] leading-snug text-slate-400 dark:text-slate-500">+ {{ fmtMoney(sharedPOValue) }} on shared lines ({{ fySharedPOs.length }} PO{{ fySharedPOs.length !== 1 ? 's' : '' }})</p>
-        </div>
-        <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Invoice Value</p>
-          <p class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-slate-100">{{ fmtMoney(periodInvoiceValue) }}</p>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ fyLocationGLInvoices.length }} invoice{{ fyLocationGLInvoices.length !== 1 ? 's' : '' }}</p>
-          <p v-if="fySharedInvoices.length" class="mt-1 text-[11px] leading-snug text-slate-400 dark:text-slate-500">+ {{ fmtMoney(sharedInvoiceValue) }} on shared lines ({{ fySharedInvoices.length }} invoice{{ fySharedInvoices.length !== 1 ? 's' : '' }})</p>
-        </div>
-        <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Budget Utilisation</p>
-          <p class="mt-1.5 text-2xl font-bold" :class="periodUtilizationPct !== null && periodUtilizationPct > 100 ? 'text-red-600' : 'text-slate-900 dark:text-slate-100'">
-            {{ periodUtilizationPct !== null ? periodUtilizationPct.toFixed(1) + '%' : '—' }}
-          </p>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">{{ fmtMoney(periodInvoiceValue) }} of {{ fmtMoney(periodBudgetTotal) }} budget</p>
-          <p v-if="selectedSpendLocationId != null" class="mt-1 text-[11px] leading-snug text-slate-400 dark:text-slate-500">Location GL codes only; shared lines excluded</p>
-        </div>
-        <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">Variance</p>
-          <p class="mt-1.5 text-2xl font-bold" :class="periodVariance >= 0 ? 'text-green-600' : 'text-red-600'">
-            {{ periodVariance >= 0 ? 'Under ' : 'Over ' }}{{ fmtMoney(Math.abs(periodVariance)) }}
-          </p>
-          <p class="mt-1 text-xs text-slate-400 dark:text-slate-500">Budget minus actual, {{ selectedFY }}</p>
-        </div>
-      </div>
-
-      <!-- ── Budget vs Actual chart ──────────────────────────────── -->
-      <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-          <div>
-            <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">Budget vs Actual Spend</h2>
-            <p class="text-xs text-slate-400 dark:text-slate-500">{{ spendChartMonths[0]?.label }} – {{ spendChartMonths[spendChartMonths.length - 1]?.label }}</p>
-          </div>
-          <div class="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
-            <span class="flex items-center gap-1.5"><span class="inline-block h-0.5 w-4 border-t-2 border-dashed border-slate-300 dark:border-slate-600" />Budget</span>
-            <span class="flex items-center gap-1.5"><span class="inline-block h-0.5 w-4 bg-blue-500" />Actual</span>
-          </div>
-        </div>
-        <div class="p-5">
+        <div class="px-3 py-4">
           <ClientOnly>
             <apexchart type="line" height="220" :options="spendChartOptions" :series="spendSeries" />
             <template #fallback>
-              <div class="flex h-[220px] items-center justify-center text-sm text-slate-400 dark:text-slate-500">Loading chart…</div>
+              <div class="h-[220px]" />
             </template>
           </ClientOnly>
         </div>
       </div>
 
-      <!-- ── Cost Centre breakdown + Top Suppliers ───────────────── -->
-      <div class="grid grid-cols-1 gap-5 lg:grid-cols-3">
-
-        <!-- Cost centre budget vs actual (2/3 width) -->
-        <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700 lg:col-span-2">
-          <div class="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 px-5 py-4">
+      <div class="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-3">
+        <div class="lg:col-span-2">
+          <div class="mb-1 flex items-end justify-between gap-3">
             <div>
-              <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">Budget vs Actual by Cost Centre</h2>
-              <p class="text-xs text-slate-400 dark:text-slate-500">{{ selectedFY }} · actual resolved via invoice → PO → GL code<template v-if="selectedSpendLocationId != null"> · shared lines show full budget</template></p>
+              <h2 class="text-sm font-medium">By cost centre</h2>
+              <p class="text-xs text-ink-2">Invoices are matched to a GL code directly, or through their PO.<template v-if="selectedSpendLocationId != null"> Shared lines show their full budget.</template></p>
             </div>
             <UButton size="xs" color="neutral" variant="ghost" leading-icon="i-heroicons-arrow-down-tray" @click="downloadBudgetVsActualFY">CSV</UButton>
           </div>
-          <div v-if="costCentreBreakdown.length === 0" class="flex h-48 items-center justify-center text-sm text-slate-400 dark:text-slate-500">
-            No budget or cost-centre-linked spend recorded in {{ selectedFY }}.
-          </div>
-          <div v-else class="divide-y divide-slate-50 dark:divide-slate-800">
-            <div v-for="cc in costCentreBreakdown" :key="cc.gl_code" class="px-5 py-3">
-              <div class="flex items-center justify-between gap-4">
-                <div class="min-w-0">
-                  <p class="flex items-center gap-1.5 text-sm font-medium text-slate-800 dark:text-slate-100">{{ cc.gl_code }}<UBadge v-if="cc.shared" color="neutral" variant="soft" size="xs">Shared</UBadge></p>
-                  <p class="truncate text-xs text-slate-400 dark:text-slate-500">{{ cc.description }}</p>
-                </div>
-                <div class="shrink-0 text-right">
-                  <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ fmtMoney(cc.actual) }}<span class="font-normal text-slate-400 dark:text-slate-500"> / {{ fmtMoney(cc.budget) }}</span></p>
-                  <p class="text-xs" :class="cc.variance >= 0 ? 'text-green-600' : 'text-red-600'">
-                    {{ cc.variance >= 0 ? 'Under' : 'Over' }} {{ fmtMoney(Math.abs(cc.variance)) }}
-                  </p>
-                </div>
+          <p v-if="costCentreBreakdown.length === 0" class="border-t border-rule py-6 text-sm text-ink-2">No budget or cost-centre spend recorded in {{ selectedFY }}.</p>
+          <div v-for="cc in costCentreBreakdown" v-else :key="cc.gl_code" class="border-t border-rule py-3">
+            <div class="flex items-baseline justify-between gap-4">
+              <div class="min-w-0">
+                <p class="text-sm font-medium">{{ cc.gl_code }}<span v-if="cc.shared" class="ml-2 text-xs font-normal text-ink-2">shared</span></p>
+                <p class="truncate text-xs text-ink-2">{{ cc.description }}</p>
               </div>
-              <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                <div
-                  class="h-1.5 rounded-full"
-                  :class="cc.pctUsed == null ? 'bg-slate-300' : cc.pctUsed > 100 ? 'bg-red-500' : cc.pctUsed > 85 ? 'bg-amber-400' : 'bg-blue-500'"
-                  :style="{ width: Math.min(cc.pctUsed ?? 0, 100) + '%' }"
-                />
+              <div class="shrink-0 text-right text-sm tabular-nums">
+                <p>{{ fmtMoney(cc.actual) }} <span class="text-ink-2">of {{ fmtMoney(cc.budget) }}</span></p>
+                <p class="text-xs" :class="cc.variance < 0 ? 'text-down' : 'text-ink-2'">{{ cc.variance < 0 ? `${fmtMoney(-cc.variance)} over` : `${fmtMoney(cc.variance)} left` }}</p>
               </div>
+            </div>
+            <div class="mt-2 h-1.5 overflow-hidden rounded-[2px] bg-rule/60">
+              <div
+                class="h-full"
+                :class="cc.pctUsed == null ? 'bg-down' : cc.pctUsed > 100 ? 'bg-down' : cc.pctUsed > 85 ? 'bg-attn' : 'bg-plan'"
+                :style="{ width: `${cc.pctUsed == null ? 100 : Math.min(cc.pctUsed, 100)}%` }"
+              />
             </div>
           </div>
         </div>
 
-        <!-- Top suppliers by spend (1/3 width) -->
-        <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-          <div class="border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-            <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">Top Suppliers by Spend</h2>
-            <p class="text-xs text-slate-400 dark:text-slate-500">By invoice value, {{ selectedFY }}</p>
-          </div>
-          <div v-if="topSuppliersBySpend.length === 0" class="flex h-48 items-center justify-center text-sm text-slate-400 dark:text-slate-500">
-            No invoices recorded in {{ selectedFY }}.
-          </div>
-          <div v-else class="divide-y divide-slate-50 dark:divide-slate-800">
-            <div v-for="(s, i) in topSuppliersBySpend" :key="s.id" class="flex items-start gap-3 px-5 py-3">
-              <span
-                class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
-                :class="i === 0 ? 'bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400' : i === 1 ? 'bg-orange-100 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400' : i === 2 ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'"
-              >{{ i + 1 }}</span>
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{{ s.name }}</p>
-                <div class="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                  <div
-                    class="h-1.5 rounded-full"
-                    :class="i === 0 ? 'bg-red-400' : i === 1 ? 'bg-orange-400' : 'bg-amber-300'"
-                    :style="{ width: s.pct + '%' }"
-                  />
-                </div>
-                <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">{{ s.count }} invoice{{ s.count !== 1 ? 's' : '' }}</p>
-              </div>
-              <div class="shrink-0 text-right">
-                <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ fmtMoney(s.total) }}</p>
-                <p class="text-xs text-slate-400 dark:text-slate-500">{{ s.pct }}%</p>
-              </div>
+        <div>
+          <h2 class="text-sm font-medium">Where the money went</h2>
+          <p class="mb-1 text-xs text-ink-2">Suppliers by invoiced value, {{ selectedFY }}</p>
+          <p v-if="topSuppliersBySpend.length === 0" class="border-t border-rule py-6 text-sm text-ink-2">No invoices recorded in {{ selectedFY }}.</p>
+          <div v-for="(s, i) in topSuppliersBySpend" v-else :key="s.id" class="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-2 border-t border-rule py-2.5">
+            <span class="pt-px text-xs tabular-nums text-ink-2">{{ i + 1 }}</span>
+            <div class="min-w-0">
+              <p class="truncate text-sm">{{ s.name }}</p>
+              <div class="mt-1 h-1.5 rounded-[2px] bg-ink-2/40" :style="{ width: `${Math.max(2, s.pct)}%` }" />
+              <p class="mt-1 text-xs text-ink-2">{{ s.count }} {{ plural(s.count, 'invoice', 'invoices') }}</p>
+            </div>
+            <div class="text-right text-sm tabular-nums">
+              <p>{{ fmtMoney(s.total) }}</p>
+              <p class="text-xs text-ink-2">{{ s.pct }}%</p>
             </div>
           </div>
         </div>
+      </div>
+    </section>
 
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- Downloads                                                   -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <section v-else class="space-y-10">
+      <div>
+        <div class="mb-4 flex flex-wrap items-center gap-3">
+          <UInput v-model="searchQuery" icon="i-heroicons-magnifying-glass" placeholder="Search downloads" class="w-full sm:w-72" />
+          <UButton color="neutral" variant="outline" leading-icon="i-heroicons-arrow-down-tray" :loading="exportingAll" @click="exportAll">
+            Download {{ searchQuery ? `these ${filteredReports.length}` : `all ${reports.length}` }}
+          </UButton>
+        </div>
+        <p v-if="!filteredReports.length" class="text-sm text-ink-2">No downloads match “{{ searchQuery }}”.</p>
+        <div v-for="g in reportGroups" :key="g.name" class="mb-8">
+          <h2 class="mb-1 text-sm text-ink-2">{{ g.name }}</h2>
+          <div v-for="r in g.items" :key="r.id" class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-t border-rule py-3">
+            <div class="min-w-0">
+              <p class="text-sm font-medium">{{ r.name }}</p>
+              <p class="text-sm text-ink-2">{{ r.description }} <span class="whitespace-nowrap text-xs">Filtered {{ r.dateNote }}.</span></p>
+            </div>
+            <UButton size="sm" color="neutral" variant="outline" leading-icon="i-heroicons-arrow-down-tray" :loading="downloading === r.id" @click="r.download">CSV</UButton>
+          </div>
+        </div>
       </div>
 
-    </template>
-
-    <!-- ═══════════════════════════════════════════════════════════ -->
-    <!-- Custom Reports tab                                          -->
-    <!-- ═══════════════════════════════════════════════════════════ -->
-    <template v-else-if="activeReportTab === 'custom'">
       <div class="space-y-5">
+        <div>
+          <h2 class="font-display text-xl font-semibold">Build your own report</h2>
+          <p class="text-sm text-ink-2">Pick what to report on, the columns you want and any filters, then run it.</p>
+        </div>
 
         <!-- ── Builder panel ────────────────────────────────────── -->
-        <div class="rounded-xl bg-white dark:bg-slate-900 p-5 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
+        <div class="rounded-md border border-rule bg-panel p-5">
           <div class="flex items-center justify-between gap-3" :class="builderPanelCollapsed ? '' : 'mb-4'">
             <div class="flex flex-wrap items-center gap-1.5 text-sm">
-              <span class="font-semibold text-slate-700 dark:text-slate-300">Report builder</span>
-              <template v-if="builderPanelCollapsed && selectedSourceMeta">
-                <span class="text-slate-300 dark:text-slate-600">·</span>
-                <span class="text-slate-500 dark:text-slate-400">{{ selectedSourceMeta.label }}</span>
-                <span class="text-slate-300 dark:text-slate-600">·</span>
-                <span class="text-slate-500 dark:text-slate-400">{{ builderFields.length }} field{{ builderFields.length !== 1 ? 's' : '' }}</span>
-                <span class="text-slate-300 dark:text-slate-600">·</span>
-                <span class="text-slate-500 dark:text-slate-400">{{ builderFilters.length }} filter{{ builderFilters.length !== 1 ? 's' : '' }}</span>
-              </template>
+              <span class="font-medium text-ink">Report</span>
+              <span v-if="builderPanelCollapsed && selectedSourceMeta" class="text-ink-2">on {{ selectedSourceMeta.label.toLowerCase() }}, {{ builderFields.length }} {{ builderFields.length === 1 ? 'column' : 'columns' }}, {{ builderFilters.length }} {{ builderFilters.length === 1 ? 'filter' : 'filters' }}</span>
             </div>
             <UButton
               v-if="selectedSourceMeta"
@@ -3029,13 +1601,13 @@ function downloadBuilderCsv() {
           <div v-show="!builderPanelCollapsed" class="space-y-4">
           <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
             <div class="lg:col-span-3">
-              <label class="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Data source</label>
-              <USelect v-model="builderSource" :items="sourceOptions" placeholder="Select a data source" class="w-full" />
+              <label class="mb-1 block text-xs font-medium text-ink-2">Report on</label>
+              <USelect v-model="builderSource" :items="sourceOptions" placeholder="Choose what to report on" class="w-full" />
             </div>
 
             <div v-if="selectedSourceMeta" class="lg:col-span-4">
-              <label class="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Fields to include</label>
-              <div class="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 p-2">
+              <label class="mb-1 block text-xs font-medium text-ink-2">Columns</label>
+              <div class="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-rule p-2">
                 <UCheckbox
                   v-for="f in selectedSourceMeta.fields"
                   :key="f.name"
@@ -3048,14 +1620,14 @@ function downloadBuilderCsv() {
 
             <div v-if="selectedSourceMeta" class="lg:col-span-5">
               <div class="mb-1 flex items-center justify-between">
-                <label class="block text-xs font-medium text-slate-500 dark:text-slate-400">Filters</label>
+                <label class="block text-xs font-medium text-ink-2">Filters</label>
                 <UButton size="xs" variant="ghost" leading-icon="i-heroicons-plus" @click="addFilterRow">Add filter</UButton>
               </div>
-              <div v-if="builderFilters.length === 0" class="rounded-lg border border-dashed border-slate-200 dark:border-slate-700 p-3 text-center text-xs text-slate-400 dark:text-slate-500">
-                No filters — showing all rows
+              <div v-if="builderFilters.length === 0" class="rounded-lg border border-dashed border-rule p-3 text-center text-xs text-ink-2">
+                No filters, so every row is included.
               </div>
               <div class="max-h-64 space-y-2 overflow-y-auto">
-                <div v-for="row in builderFilters" :key="row.id" class="space-y-1.5 rounded-lg border border-slate-200 dark:border-slate-700 p-2.5">
+                <div v-for="row in builderFilters" :key="row.id" class="space-y-1.5 rounded-lg border border-rule p-2.5">
                   <div class="flex items-center gap-1.5">
                     <USelect v-model="row.field" :items="filterableFieldOptions" placeholder="Field" class="flex-1" @update:model-value="onFilterFieldChange(row)" />
                     <UButton size="xs" variant="ghost" color="neutral" icon="i-heroicons-x-mark" @click="removeFilterRow(row.id)" />
@@ -3074,7 +1646,7 @@ function downloadBuilderCsv() {
                     <!-- date range -->
                     <div v-if="fieldMetaByName[row.field].type === 'date' || fieldMetaByName[row.field].type === 'datetime'" class="flex items-center gap-1.5">
                       <UInput v-model="row.dateFrom" type="date" class="flex-1" />
-                      <span class="text-xs text-slate-400 dark:text-slate-500">to</span>
+                      <span class="text-xs text-ink-2">to</span>
                       <UInput v-model="row.dateTo" type="date" class="flex-1" />
                     </div>
 
@@ -3162,7 +1734,7 @@ function downloadBuilderCsv() {
             block
             :loading="builderLoading"
             :disabled="!builderSource || builderFields.length === 0"
-            class="!bg-blue-700 hover:!bg-blue-800"
+           
             @click="runBuilderReport"
           >Run report</UButton>
           </div>
@@ -3170,11 +1742,11 @@ function downloadBuilderCsv() {
 
         <!-- ── Results panel ─────────────────────────────────────── -->
         <div>
-          <div class="overflow-hidden rounded-xl bg-white dark:bg-slate-900 shadow-sm ring-1 ring-slate-200 dark:ring-slate-700">
-            <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-5 py-4">
+          <div class="overflow-hidden rounded-md border border-rule bg-panel">
+            <div class="flex items-center justify-between border-b border-rule px-5 py-4">
               <div>
-                <h2 class="text-sm font-semibold text-slate-700 dark:text-slate-300">Results</h2>
-                <p v-if="builderResults" class="text-xs text-slate-400 dark:text-slate-500">{{ builderResults.row_count }} row{{ builderResults.row_count !== 1 ? 's' : '' }}</p>
+                <h2 class="text-sm font-medium text-ink">Results</h2>
+                <p v-if="builderResults" class="text-xs text-ink-2">{{ builderResults.row_count }} row{{ builderResults.row_count !== 1 ? 's' : '' }}</p>
               </div>
               <UButton
                 size="sm" variant="outline" color="neutral" leading-icon="i-heroicons-arrow-down-tray"
@@ -3183,25 +1755,25 @@ function downloadBuilderCsv() {
               >Export CSV</UButton>
             </div>
 
-            <div v-if="builderError" class="m-5 rounded-lg bg-red-50 dark:bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
+            <div v-if="builderError" class="m-5 rounded-lg bg-down/10 px-4 py-3 text-sm text-down">
               {{ builderError }}
             </div>
 
-            <div v-else-if="builderLoading" class="flex h-48 items-center justify-center text-sm text-slate-400 dark:text-slate-500">
+            <div v-else-if="builderLoading" class="flex h-48 items-center justify-center text-sm text-ink-2">
               Running report…
             </div>
 
-            <div v-else-if="!builderResults" class="flex h-48 items-center justify-center text-sm text-slate-400 dark:text-slate-500">
-              Pick a data source, fields, and filters, then run the report.
+            <div v-else-if="!builderResults" class="flex h-48 items-center justify-center text-sm text-ink-2">
+              Choose what to report on and the columns, then run it.
             </div>
 
-            <div v-else-if="builderResults.row_count === 0" class="flex h-48 items-center justify-center text-sm text-slate-400 dark:text-slate-500">
+            <div v-else-if="builderResults.row_count === 0" class="flex h-48 items-center justify-center text-sm text-ink-2">
               No results match these filters.
             </div>
 
             <template v-else>
-              <div v-if="builderResults.truncated" class="mx-5 mt-4 rounded-lg bg-amber-50 dark:bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-400">
-                Showing the first {{ builderResults.row_count }} rows — narrow your filters for a complete export.
+              <div v-if="builderResults.truncated" class="mx-5 mt-4 rounded-lg bg-attn/15 px-4 py-2 text-xs text-attn-ink">
+                Showing the first {{ builderResults.row_count }} rows. Narrow the filters to get them all.
               </div>
               <div class="max-h-[600px] overflow-auto p-5">
                 <UTable :data="builderResults.rows" :columns="builderTableColumns" />
@@ -3211,7 +1783,8 @@ function downloadBuilderCsv() {
         </div>
 
       </div>
-    </template>
+    </section>
 
+    <AssetModal v-model:open="showAsset" :asset-id="openAssetId" />
   </div>
 </template>

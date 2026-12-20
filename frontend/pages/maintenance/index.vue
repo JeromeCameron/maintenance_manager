@@ -1,413 +1,292 @@
 <script setup lang="ts">
-import type { AssetPM, PmTask, WorkOrder } from "~/types"
+import type { AssetPM, PmPlans, PmTask, WorkOrder } from "~/types"
 
-const { isAdmin } = useAuth()
-const { getAllPMs, getPM, createPM, updatePM, removePM, getPlans, getTasksByPlan } = useMaintenance()
+const route = useRoute()
+const router = useRouter()
+const { getAllPMs, getPlans, getTasksByPlan } = useMaintenance()
 const { getAll: getAssets } = useAssets()
-const { create: createWorkOrder } = useWorkOrders()
+const { getAll: getLocations } = useLocations()
+const { getAll: getWorkOrders } = useWorkOrders()
 
 const { data: assetPMs, refresh } = await useAsyncData("asset-pms", () => getAllPMs())
-const { data: plans } = await useAsyncData("pm-plans", () => getPlans())
-const { data: assets } = await useAsyncData("assets-select", () => getAssets())
+const [{ data: plans }, { data: assets }, { data: locations }, { data: workOrders, refresh: refreshWos }] = await Promise.all([
+  useAsyncData("pm-plans", () => getPlans()),
+  useAsyncData("assets", () => getAssets()),
+  useAsyncData("locations-select", () => getLocations()),
+  useAsyncData("work-orders", () => getWorkOrders().catch(() => [] as WorkOrder[])),
+])
 
-const planMap = computed(() => {
-  const m: Record<string, string> = {}
-  for (const p of plans.value ?? []) m[p.pm_id] = p.description ?? p.pm_id
+// ── Lookups ────────────────────────────────────────────────────
+const assetById = computed(() => new Map((assets.value ?? []).map((a) => [a.asset_id, a])))
+const siteName = computed(() => new Map((locations.value ?? []).map((l) => [l.location_id, l.name])))
+const planById = computed(() => new Map((plans.value ?? []).map((p) => [p.pm_id, p])))
+const machine = (id?: string) => { const a = assetById.value.get(id ?? ""); return a ? a.alias || a.asset_id : id ?? "" }
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
+
+// ── View and filters (the view is kept in the address: ?view=plans) ──
+const view = ref<"schedule" | "plans">(route.query.view === "plans" ? "plans" : "schedule")
+watch(view, (v) => router.replace({ query: { ...route.query, view: v === "plans" ? "plans" : undefined } }))
+const search = ref("")
+const siteFilter = ref<number | null>(null)
+const siteOptions = computed(() => [
+  { label: "All sites", value: null as number | null },
+  ...(locations.value ?? []).map((l) => ({ label: l.name, value: l.location_id ?? null })),
+])
+const filtering = computed(() => !!search.value.trim() || siteFilter.value != null)
+function clearFilters() { search.value = ""; siteFilter.value = null }
+
+// ── Rows ───────────────────────────────────────────────────────
+interface Row {
+  pm: AssetPM
+  plan?: PmPlans
+  due: PmDue
+  name: string
+  planTitle: string
+  cadence: string
+  site?: string
+  line: string
+  lineTone: string
+  dueText: string
+  wo?: WorkOrder
+}
+const rows = computed<Row[]>(() => (assetPMs.value ?? []).map((pm) => {
+  const a = assetById.value.get(pm.asset_id ?? "")
+  const plan = planById.value.get(pm.pm_plan_id ?? "")
+  const due = pmDueState(pm, a)
+  const wo = pmOpenWorkOrder(pm.id, workOrders.value ?? [])
+  const notes: string[] = []
+  if (due === "paused") notes.push(a && ["retired", "disposed"].includes(a.status as string) ? `Machine ${a.status}` : "Paused")
+  else if (wo) notes.push(`WO ${wo.work_order_id} ${(woStatusLabel[wo.status] ?? wo.status).toLowerCase()}`)
+  else if (due === "overdue") notes.push("No work order")
+  if (a?.status === "out_of_service" && due !== "paused") notes.push(notes.length ? "machine is down" : "Machine is down")
+  const site = a?.location_id != null ? siteName.value.get(a.location_id) : undefined
+  const lineTone = "text-ink-2"
+  const line = [site, pm.last_service ? `Last done ${woShortDate(pm.last_service)}` : "Never recorded as done", notes.join(", ")]
+    .filter(Boolean).join(". ") + "."
+  return {
+    pm, plan, due, wo, lineTone,
+    name: machine(pm.asset_id),
+    planTitle: pmPlanTitle(plan),
+    cadence: plan ? `${pmFrequencyLabel[plan.frequency] ?? plan.frequency}, ${pmOwnerLabel[plan.owner] ?? plan.owner}` : "",
+    site, line,
+    dueText: due === "paused" ? "" : pmDueText(pm),
+  }
+}))
+
+const matches = (r: Row) => {
+  const a = assetById.value.get(r.pm.asset_id ?? "")
+  if (siteFilter.value != null && a?.location_id !== siteFilter.value) return false
+  const q = search.value.trim().toLowerCase()
+  if (!q) return true
+  return [r.name, r.pm.asset_id, r.planTitle, r.plan?.pm_id, r.site].some((s) => (s ?? "").toLowerCase().includes(q))
+}
+const byDue = (a: Row, b: Row) => (a.pm.next_service ?? "9999").localeCompare(b.pm.next_service ?? "9999") || a.name.localeCompare(b.name)
+const groupDefs: { key: PmDue; label: string }[] = [
+  { key: "overdue", label: "Overdue" },
+  { key: "soon", label: "Next two weeks" },
+  { key: "later", label: "Later" },
+  { key: "undated", label: "No due date" },
+  { key: "paused", label: "Paused or retired" },
+]
+const groups = computed(() => groupDefs
+  .map((g) => ({ ...g, rows: rows.value.filter((r) => r.due === g.key && matches(r)).sort(byDue) }))
+  .filter((g) => g.rows.length))
+const showPaused = ref(false)
+
+// ── Headline ───────────────────────────────────────────────────
+const live = computed(() => rows.value.filter((r) => r.due !== "paused"))
+const overdue = computed(() => live.value.filter((r) => r.due === "overdue").sort(byDue))
+const soon = computed(() => live.value.filter((r) => r.due === "soon"))
+const headline = computed(() => {
+  const n = overdue.value.length
+  if (!n) {
+    const s = soon.value.length
+    return s ? `Nothing is overdue. ${s} ${plural(s, "service is", "services are")} due in the next two weeks.` : "Nothing is overdue or due in the next two weeks."
+  }
+  const worst = overdue.value[0]
+  const noWo = !worst.wo ? " and has no work order" : ""
+  return `${n} ${plural(n, "service is", "services are")} overdue. ${worst.name} is ${worst.dueText}${noWo}.`
+})
+const subline = computed(() => {
+  const dated = live.value.filter((r) => r.pm.next_service)
+  const onTime = dated.length ? Math.round(((dated.length - overdue.value.length) / dated.length) * 100) : 100
+  const parts: string[] = []
+  if (overdue.value.length && soon.value.length) parts.push(`${soon.value.length} more ${plural(soon.value.length, "is", "are")} due in the next two weeks.`)
+  parts.push(`${onTime}% of ${dated.length} active schedules are on time.`)
+  const undated = live.value.filter((r) => r.due === "undated").length
+  if (undated) parts.push(`${undated} ${plural(undated, "has", "have")} no due date.`)
+  return parts.join(" ")
+})
+
+// ── Plans view ─────────────────────────────────────────────────
+const machinesOnPlan = computed(() => {
+  const m = new Map<string, number>()
+  for (const r of live.value) if (r.pm.pm_plan_id) m.set(r.pm.pm_plan_id, (m.get(r.pm.pm_plan_id) ?? 0) + 1)
   return m
 })
-
-const today = new Date()
-const in30Days = new Date(today)
-in30Days.setDate(today.getDate() + 30)
-
-const pmsDueSoon = computed(() =>
-  (assetPMs.value ?? []).filter((pm) => pm.next_service && new Date(pm.next_service) <= in30Days && pm.active)
-)
-
-const assetOptions = computed(() => [...(assets.value ?? [])].sort((a, b) => a.asset_id.localeCompare(b.asset_id)).map((a) => ({ label: `${a.asset_id} — ${a.manufacturer}`, value: a.asset_id })))
-const planOptions = computed(() => (plans.value ?? []).map((p) => ({ label: `${p.pm_id} — ${p.description ?? p.frequency}`, value: p.pm_id })))
-
-const planDescription = (planId?: string) =>
-  (plans.value ?? []).find((p) => p.pm_id === planId)?.description ?? ""
-
-const activeTab = ref("all")
-const tabs = [
-  { label: "All PMs", value: "all" },
-  { label: `Due Soon (${pmsDueSoon.value.length})`, value: "due" },
-  { label: "PM Plans", value: "plans" },
-]
-
-function byNextService(a: AssetPM, b: AssetPM) {
-  if (!a.next_service && !b.next_service) return 0
-  if (!a.next_service) return 1
-  if (!b.next_service) return -1
-  return a.next_service.localeCompare(b.next_service)
-}
-
-const filtered = computed(() => {
-  const list = activeTab.value === "due" ? pmsDueSoon.value : assetPMs.value ?? []
-  return [...list].sort(byNextService)
-})
-
-// ── Form modal ───────────────────────────────────────────────
-const showModal = ref(false)
-const isEditing = ref(false)
-const editId = ref<number | null>(null)
-const saving = ref(false)
-const formError = ref<string | null>(null)
-const modalTab = ref<"details" | "tasks">("details")
-
-const defaultForm = (): Partial<AssetPM> => ({ active: true })
-const form = ref<Partial<AssetPM>>(defaultForm())
-
-// ── Read-only task checklist for the selected PM plan ─────────
-const pmTasks = ref<PmTask[]>([])
-const loadingTasks = ref(false)
-
-watch(() => form.value.pm_plan_id, async (planId) => {
-  if (!planId) {
-    pmTasks.value = []
-    return
-  }
-  loadingTasks.value = true
-  try {
-    pmTasks.value = await getTasksByPlan(planId)
-  } catch {
-    pmTasks.value = []
-  } finally {
-    loadingTasks.value = false
-  }
-})
-
-function openCreate() {
-  form.value = defaultForm()
-  isEditing.value = false
-  editId.value = null
-  formError.value = null
-  modalTab.value = "details"
-  showModal.value = true
-}
-
-async function openEdit(id: number) {
-  form.value = { ...await getPM(id) }
-  isEditing.value = true
-  editId.value = id
-  formError.value = null
-  modalTab.value = "details"
-  showModal.value = true
-}
-
-async function save() {
-  saving.value = true
-  formError.value = null
-  try {
-    if (isEditing.value && editId.value) {
-      await updatePM(editId.value, form.value as AssetPM)
-    } else {
-      await createPM(form.value as AssetPM)
-    }
-    await refresh()
-    showModal.value = false
-  } catch (e: unknown) {
-    formError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    saving.value = false
+const planRows = computed(() => [...(plans.value ?? [])]
+  .filter((p) => {
+    const q = search.value.trim().toLowerCase()
+    return !q || [p.pm_id, pmPlanTitle(p), p.description, p.asset_type].some((s) => (s ?? "").toString().toLowerCase().includes(q))
+  })
+  .sort((a, b) => String(a.asset_type).localeCompare(String(b.asset_type)) || pmPlanTitle(a).localeCompare(pmPlanTitle(b))))
+const openPlan = ref<string | null>(null)
+const planTasks = ref<Record<string, PmTask[] | "loading" | "error">>({})
+async function togglePlan(id: string) {
+  openPlan.value = openPlan.value === id ? null : id
+  if (openPlan.value && !planTasks.value[id]) {
+    planTasks.value[id] = "loading"
+    try { planTasks.value[id] = (await getTasksByPlan(id)) ?? [] } catch { planTasks.value[id] = "error" }
   }
 }
+const typeWord = (t: string) => { const s = String(t ?? ""); return s.charAt(0).toUpperCase() + s.slice(1) + "s" }
 
-// ── Create Work Order from PM ────────────────────────────────
-const showWoModal = ref(false)
-const woForm = ref<Partial<WorkOrder>>({})
-const savingWo = ref(false)
-const woError = ref<string | null>(null)
-const woTypeOptions = ["corrective", "predictive", "preventative", "inspection", "project"]
-const woPriorityOptions = ["Low", "Medium", "High"]
+// ── Records ────────────────────────────────────────────────────
+const showPm = ref(false)
+const pmId = ref<number | null>(null)
+function openPm(id: number | null) { pmId.value = id; showPm.value = true }
 
-function openCreateWorkOrder() {
-  woForm.value = {
-    asset_id: form.value.asset_id,
-    asset_pm_id: editId.value ?? undefined,
+const showWo = ref(false)
+const woId = ref<number | null>(null)
+const woPrefill = ref<Partial<WorkOrder> | undefined>()
+function openWo(id: number) { woPrefill.value = undefined; woId.value = id; showWo.value = true }
+function makeWorkOrder(prefill: Partial<WorkOrder>) { woId.value = null; woPrefill.value = prefill; showWo.value = true }
+function makeWorkOrderFor(r: Row) {
+  makeWorkOrder({
+    asset_id: r.pm.asset_id,
+    asset_pm_id: r.pm.id,
     typ: "preventative",
     planned: true,
-    priority: "Medium",
-    status: "requested",
-    issue_date: new Date().toISOString().slice(0, 10),
-    expected_date: form.value.next_service,
-    description: planDescription(form.value.pm_plan_id),
-    notes: `From PM schedule ${form.value.pm_plan_id ?? ""}`.trim(),
-  }
-  woError.value = null
-  showModal.value = false // close PM modal, matches work-orders/index.vue onCreateOpen
-  showWoModal.value = true
+    priority: r.due === "overdue" ? "High" : "Medium",
+    expected_date: r.due === "overdue" ? woTodayIso() : r.pm.next_service,
+    description: r.planTitle,
+  })
 }
+async function onSaved() { await Promise.all([refresh(), refreshWos()]) }
 
-async function submitCreateWorkOrder() {
-  savingWo.value = true
-  woError.value = null
-  try {
-    await createWorkOrder(woForm.value as WorkOrder)
-    showWoModal.value = false
-    await navigateTo("/work-orders") // no toast system in app; land on the new WO's list
-  } catch (e: unknown) {
-    woError.value = (e as { message?: string }).message ?? "Failed to create work order"
-  } finally {
-    savingWo.value = false
-  }
-}
+// /maintenance?open=18 opens that schedule; /maintenance?new=1 starts a new one.
+onMounted(() => {
+  const id = Number(route.query.open)
+  if (id) openPm(id)
+  else if (route.query.new) openPm(null)
+  if (route.query.open || route.query.new) router.replace({ query: { ...route.query, open: undefined, new: undefined } })
+})
 
-// ── Delete modal ─────────────────────────────────────────────
-const deleteTarget = ref<AssetPM | null>(null)
-const deleting = ref(false)
-const showDeleteModal = computed({ get: () => !!deleteTarget.value, set: (v) => { if (!v) deleteTarget.value = null } })
-
-async function confirmDelete() {
-  if (!deleteTarget.value?.id) return
-  deleting.value = true
-  try {
-    await removePM(deleteTarget.value.id)
-    await refresh()
-    deleteTarget.value = null
-  } finally {
-    deleting.value = false
-  }
-}
+const tabBase = "cursor-pointer border-b-2 px-0.5 pb-2 pt-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan"
 </script>
 
 <template>
-  <div class="flex min-h-full flex-col gap-4">
-    <UAlert v-if="pmsDueSoon.length" color="warning" variant="soft" icon="i-heroicons-clock"
-      :title="`${pmsDueSoon.length} PM${pmsDueSoon.length > 1 ? 's' : ''} due in the next 30 days`" />
+  <div class="mx-auto w-full max-w-5xl text-ink">
 
-    <div class="flex gap-2 border-b border-slate-200 dark:border-slate-700">
-      <button v-for="tab in tabs" :key="tab.value"
-        class="border-b-2 px-4 py-2 text-sm font-medium transition-colors"
-        :class="activeTab === tab.value ? 'border-primary-500 text-primary-600' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'"
-        @click="activeTab = tab.value">
-        {{ tab.label }}
-      </button>
+    <!-- Headline -->
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div class="max-w-3xl">
+        <h1 class="font-display text-2xl font-semibold leading-tight sm:text-[1.75rem]">{{ headline }}</h1>
+        <p class="mt-0.5 text-sm text-ink-2">{{ subline }}</p>
+      </div>
+      <UButton icon="i-heroicons-plus" @click="openPm(null)">Add a schedule</UButton>
     </div>
 
-    <UCard v-if="activeTab !== 'plans'" :ui="{ root: 'flex flex-col flex-1 min-h-0', body: 'flex flex-col flex-1 min-h-0 p-0' }">
-      <template #header>
-        <div class="flex justify-end">
-          <UButton leading-icon="i-heroicons-plus" @click="openCreate" class="!bg-blue-700 hover:!bg-blue-800">New PM Schedule</UButton>
-        </div>
-      </template>
+    <div class="mb-3 flex gap-5 border-b border-rule" role="tablist" aria-label="View">
+      <button
+        v-for="t in [{ v: 'schedule', l: 'Schedule' }, { v: 'plans', l: 'Plans' }]" :key="t.v"
+        type="button" role="tab" :aria-selected="view === t.v"
+        :class="[tabBase, view === t.v ? 'border-ink text-ink' : 'border-transparent text-ink-2 hover:text-ink']"
+        @click="view = t.v as 'schedule' | 'plans'"
+      >{{ t.l }}</button>
+    </div>
 
-      <!-- PM schedule card list -->
-      <div class="overflow-auto h-full p-4 space-y-2">
-        <div v-if="filtered.length === 0" class="py-12 text-center text-sm text-gray-400 dark:text-slate-500">
-          No PM schedules found.
-        </div>
-        <div
-          v-for="pm in filtered"
-          :key="pm.id"
-          class="flex cursor-pointer items-start gap-4 rounded-lg px-5 py-4 ring-1 ring-gray-200 dark:ring-slate-700 hover:bg-blue-50/40 dark:hover:bg-blue-500/10 transition-colors border-l-4"
-          :class="pm.next_service && new Date(pm.next_service) <= in30Days && pm.active ? 'border-l-amber-400' : 'border-l-transparent'"
-          @click="openEdit(pm.id!)"
-        >
-          <!-- Left icon -->
-          <div class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-slate-800">
-            <UIcon name="i-heroicons-calendar-days" class="h-4 w-4 text-gray-400 dark:text-slate-500" />
-          </div>
+    <div class="mb-3 grid grid-cols-1 gap-2 sm:flex">
+      <UInput v-model="search" :placeholder="view === 'plans' ? 'Search plans' : 'Search machines, plans or sites'" leading-icon="i-heroicons-magnifying-glass" aria-label="Search" class="sm:min-w-64 sm:flex-1" />
+      <USelect v-if="view === 'schedule'" v-model="siteFilter" :items="siteOptions" aria-label="Site" class="sm:w-44" />
+    </div>
 
-          <!-- Main content -->
-          <div class="min-w-0 flex-1">
-            <!-- Title -->
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ pm.asset_id }}</span>
-            </div>
-            <!-- PM Plan -->
-            <p class="mt-0.5 truncate text-xs text-gray-500 dark:text-slate-400" :title="planMap[pm.pm_plan_id] ?? pm.pm_plan_id">
-              {{ planMap[pm.pm_plan_id] ?? pm.pm_plan_id ?? "—" }}
-            </p>
-            <!-- Meta row -->
-            <div class="mt-1.5 flex flex-wrap items-center gap-2">
-              <span v-if="pm.last_service" class="flex items-center gap-1 text-[11px] text-gray-400 dark:text-slate-500">
-                <UIcon name="i-heroicons-check" class="h-3 w-3" />
-                Last {{ pm.last_service }}
-              </span>
-              <span
-                v-if="pm.next_service"
-                class="flex items-center gap-1 text-[11px]"
-                :class="new Date(pm.next_service) <= in30Days ? 'font-semibold text-amber-600' : 'text-gray-400 dark:text-slate-500'"
-              >
-                <UIcon name="i-heroicons-calendar" class="h-3 w-3" />
-                Next {{ pm.next_service }}
-              </span>
-            </div>
-          </div>
-
-          <!-- Right side -->
-          <div class="shrink-0 flex flex-col items-end gap-2">
-            <UBadge :color="pm.active ? 'success' : 'neutral'" variant="soft" size="xs">{{ pm.active ? "Active" : "Inactive" }}</UBadge>
-            <UButton v-if="isAdmin" variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click.stop="deleteTarget = pm" />
-          </div>
-        </div>
-      </div>
-    </UCard>
-
-    <UCard v-else>
-      <UTable :data="plans ?? []" :ui="{ th: 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-semibold', tr: 'odd:bg-white dark:odd:bg-slate-900 even:bg-slate-50 dark:even:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors' }" :columns="[
-        { accessorKey: 'pm_id', header: 'Plan ID' },
-        { accessorKey: 'asset_type', header: 'Asset Type' },
-        { accessorKey: 'trigger', header: 'Trigger' },
-        { accessorKey: 'frequency', header: 'Frequency' },
-        { accessorKey: 'owner', header: 'Owner' },
-        { accessorKey: 'description', header: 'Description' },
-      ]" />
-    </UCard>
-
-    <!-- Create / Edit Modal -->
-    <UModal v-model:open="showModal">
-      <template #content>
-        <div class="w-full max-w-lg rounded-xl bg-white shadow-xl dark:bg-slate-900">
-          <div class="flex items-start gap-4 border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 dark:bg-blue-500/10">
-              <UIcon name="i-heroicons-calendar-days" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
-            </div>
-            <div class="flex-1">
-              <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ isEditing ? "Edit PM Schedule" : "New PM Schedule" }}</h3>
-              <p class="text-sm text-slate-500 dark:text-slate-400">{{ isEditing ? "Update PM schedule" : "Schedule preventative maintenance" }}</p>
-            </div>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showModal = false" />
-          </div>
-
-          <div class="flex gap-2 border-b border-slate-100 dark:border-slate-800 px-6">
+    <!-- Schedule -->
+    <div v-if="view === 'schedule'" class="rounded-md bg-panel">
+      <section v-for="(g, gi) in groups" :key="g.key" :aria-labelledby="`pm-g-${g.key}`" :class="gi ? 'border-t border-rule' : ''">
+        <h2 :id="`pm-g-${g.key}`">
+          <button
+            v-if="g.key === 'paused'" type="button" :aria-expanded="showPaused"
+            class="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-left text-[13px] text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+            @click="showPaused = !showPaused"
+          >
+            <span>{{ g.label }}, {{ g.rows.length }}</span>
+            <UIcon :name="showPaused ? 'i-heroicons-chevron-up' : 'i-heroicons-chevron-down'" class="h-4 w-4" aria-hidden="true" />
+          </button>
+          <span v-else class="block px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2">{{ g.label }}, {{ g.rows.length }}</span>
+        </h2>
+        <ul v-if="g.key !== 'paused' || showPaused">
+          <li v-for="r in g.rows" :key="r.pm.id" class="flex flex-col gap-2 border-t border-rule px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3">
             <button
-              v-for="t in [{ label: 'Details', value: 'details' }, { label: `Tasks${pmTasks.length ? ` (${pmTasks.length})` : ''}`, value: 'tasks' }]"
-              :key="t.value"
               type="button"
-              class="border-b-2 px-1 py-2.5 text-sm font-medium transition-colors"
-              :class="modalTab === t.value ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'"
-              @click="modalTab = t.value as 'details' | 'tasks'"
+              class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-[3px] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan"
+              @click="openPm(r.pm.id!)"
             >
-              {{ t.label }}
+              <span class="mt-1.5 h-3 w-3 shrink-0 rounded-[2px]" :class="pmTile[r.due]" aria-hidden="true" />
+              <span class="min-w-0">
+                <span class="block text-[14px]"><span class="font-medium" :class="r.due === 'paused' ? 'text-ink-2' : ''">{{ r.name }}</span> <span class="text-[13px] text-ink-2">{{ r.planTitle }}, {{ r.cadence }}</span></span>
+                <span class="block text-[13px]" :class="r.lineTone">{{ r.line }}</span>
+              </span>
             </button>
-          </div>
+            <div class="flex shrink-0 items-center justify-between gap-3 pl-6 sm:justify-end sm:pl-0">
+              <span v-if="r.dueText" class="text-[13px] sm:text-right" :class="r.due === 'overdue' ? 'text-down' : r.due === 'soon' ? 'text-attn-ink' : 'text-ink-2'">{{ r.dueText }}</span>
+              <UButton v-if="(r.due === 'overdue' || r.due === 'soon') && !r.wo" size="sm" variant="outline" color="neutral" @click="makeWorkOrderFor(r)">Make work order</UButton>
+              <UButton v-else-if="r.wo && r.due !== 'paused'" size="sm" variant="ghost" color="neutral" @click="openWo(r.wo.work_order_id!)">WO {{ r.wo.work_order_id }}</UButton>
+            </div>
+          </li>
+        </ul>
+      </section>
+      <div v-if="!groups.length" class="px-4 py-10 text-center text-sm text-ink-2">
+        <template v-if="filtering">
+          No schedules match these filters.
+          <button type="button" class="ml-1 cursor-pointer text-plan hover:underline" @click="clearFilters">Clear filters</button>
+        </template>
+        <template v-else>
+          No PM schedules yet.
+          <button type="button" class="ml-1 cursor-pointer text-plan hover:underline" @click="openPm(null)">Add the first one</button>
+        </template>
+      </div>
+    </div>
 
-          <div v-show="modalTab === 'details'" class="grid grid-cols-2 gap-x-5 gap-y-4 px-6 py-5">
-            <UFormField label="Asset" required class="col-span-2">
-              <USelect v-model="form.asset_id" :items="assetOptions" placeholder="Select asset" class="w-full" />
-            </UFormField>
-            <UFormField label="PM Plan" required class="col-span-2">
-              <USelect v-model="form.pm_plan_id" :items="planOptions" placeholder="Select plan" class="w-full" />
-            </UFormField>
-            <UFormField label="Last Service Date">
-              <UInput v-model="form.last_service" type="date" class="w-full" />
-            </UFormField>
-            <UFormField label="Next Service Date">
-              <UInput v-model="form.next_service" type="date" class="w-full" />
-            </UFormField>
-            <UFormField label="Active" class="col-span-2">
-              <UCheckbox v-model="form.active" label="Schedule is active" />
-            </UFormField>
+    <!-- Plans -->
+    <div v-else class="rounded-md bg-panel">
+      <p class="px-3 pb-2 pt-2.5 text-[13px] text-ink-2">A plan is the checklist and how often it's done. Schedules put a plan on a machine. Edit plans and their tasks in Settings.</p>
+      <ul>
+        <li v-for="p in planRows" :key="p.pm_id" class="border-t border-rule">
+          <button
+            type="button" :aria-expanded="openPlan === p.pm_id"
+            class="grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2 text-left hover:bg-ground/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+            @click="togglePlan(p.pm_id)"
+          >
+            <span class="min-w-0">
+              <span class="block truncate text-[14px] font-medium">{{ pmPlanTitle(p) }}</span>
+              <span class="block text-[13px] text-ink-2">{{ typeWord(p.asset_type) }}, {{ pmPlanCadence(p).toLowerCase() }}, {{ pmTriggerLabel[p.trigger] ?? p.trigger }}. {{ p.pm_id }}</span>
+            </span>
+            <span class="text-right text-[13px] text-ink-2">{{ machinesOnPlan.get(p.pm_id) ?? 0 }} {{ plural(machinesOnPlan.get(p.pm_id) ?? 0, "machine", "machines") }}</span>
+          </button>
+          <div v-if="openPlan === p.pm_id" class="px-3 pb-3 pl-6 text-sm">
+            <p v-if="planTasks[p.pm_id] === 'loading'" class="text-ink-2">Loading tasks…</p>
+            <p v-else-if="planTasks[p.pm_id] === 'error'" class="text-down">The tasks couldn't be loaded.</p>
+            <ol v-else-if="Array.isArray(planTasks[p.pm_id]) && (planTasks[p.pm_id] as PmTask[]).length" class="list-decimal space-y-0.5 pl-5">
+              <li v-for="t in planTasks[p.pm_id] as PmTask[]" :key="t.id">{{ t.task }}</li>
+            </ol>
+            <p v-else-if="p.description" class="whitespace-pre-line">{{ p.description }}</p>
+            <p v-else class="text-ink-2">No tasks yet.</p>
+            <p v-if="p.notes" class="mt-2 text-ink-2">{{ p.notes }}</p>
           </div>
+        </li>
+      </ul>
+      <p v-if="!planRows.length" class="border-t border-rule px-4 py-8 text-center text-sm text-ink-2">No plans match “{{ search }}”.</p>
+    </div>
 
-          <div v-show="modalTab === 'tasks'" class="px-6 py-5">
-            <p class="mb-3 text-xs text-slate-500 dark:text-slate-400">
-              Checklist from the selected PM plan. Edit tasks in Settings &rsaquo; PM Plans.
-            </p>
-            <div v-if="!form.pm_plan_id" class="py-8 text-center text-sm text-slate-400 dark:text-slate-500">
-              Select a PM plan on the Details tab to see its tasks.
-            </div>
-            <div v-else-if="loadingTasks" class="py-8 text-center text-sm text-slate-400 dark:text-slate-500">Loading…</div>
-            <ul v-else-if="pmTasks.length" class="divide-y divide-slate-100 dark:divide-slate-800">
-              <li v-for="t in pmTasks" :key="t.id" class="flex items-start gap-2 py-2 text-sm text-slate-700 dark:text-slate-200">
-                <UIcon name="i-heroicons-check-circle" class="mt-0.5 h-4 w-4 shrink-0 text-slate-300 dark:text-slate-600" />
-                <span>{{ t.task }}</span>
-              </li>
-            </ul>
-            <p v-else class="py-8 text-center text-sm text-slate-400 dark:text-slate-500">No tasks defined for this PM plan.</p>
-          </div>
-
-          <UAlert v-if="formError" color="error" variant="soft" :description="formError" class="mx-6 mb-4" />
-          <div class="flex justify-between gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton
-              v-if="isEditing && form.asset_id"
-              variant="outline"
-              leading-icon="i-heroicons-clipboard-document-list"
-              @click="openCreateWorkOrder"
-            >Create Work Order</UButton>
-            <div class="flex gap-3 ml-auto">
-              <UButton variant="ghost" color="neutral" @click="showModal = false">Cancel</UButton>
-              <UButton :loading="saving" @click="save">{{ isEditing ? "Save Changes" : "Create Schedule" }}</UButton>
-            </div>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Delete Modal -->
-    <UModal v-model:open="showDeleteModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete PM Schedule</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete PM schedule <strong>#{{ deleteTarget?.id }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deleting" @click="confirmDelete">Delete</UButton>
-            </div>
-          </template>
-        </UCard>
-      </template>
-    </UModal>
-
-    <!-- Create Work Order Modal -->
-    <UModal v-model:open="showWoModal" :ui="{ content: 'max-w-2xl' }">
-      <template #content>
-        <div class="flex max-h-[90vh] w-full flex-col rounded-xl bg-white shadow-xl dark:bg-slate-900">
-          <div class="flex shrink-0 items-start gap-4 border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 dark:bg-blue-500/10">
-              <UIcon name="i-heroicons-clipboard-document-list" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
-            </div>
-            <div class="flex-1">
-              <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">Create Work Order</h3>
-              <p class="text-sm text-slate-500 dark:text-slate-400">PM {{ woForm.asset_pm_id }} — {{ woForm.asset_id }}</p>
-            </div>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showWoModal = false" />
-          </div>
-          <div class="flex-1 overflow-y-auto px-6 py-5">
-            <div class="grid grid-cols-2 gap-x-5 gap-y-4">
-              <UFormField label="Asset">
-                <UInput :model-value="woForm.asset_id" readonly class="w-full" />
-              </UFormField>
-              <UFormField label="Priority">
-                <USelect v-model="woForm.priority" :items="woPriorityOptions" class="w-full" />
-              </UFormField>
-              <UFormField label="Type">
-                <USelect v-model="woForm.typ" :items="woTypeOptions" class="w-full" />
-              </UFormField>
-              <UFormField label="Planned">
-                <USelect v-model="woForm.planned" :items="[{ label: 'Planned', value: true }, { label: 'Unplanned', value: false }]" class="w-full" />
-              </UFormField>
-              <UFormField label="Issue Date">
-                <UInput v-model="woForm.issue_date" type="date" class="w-full" />
-              </UFormField>
-              <UFormField label="Expected Date">
-                <UInput v-model="woForm.expected_date" type="date" class="w-full" />
-              </UFormField>
-              <UFormField label="Estimated Hours">
-                <UInput v-model.number="woForm.estimated_hours" type="number" step="0.5" class="w-full" />
-              </UFormField>
-              <UFormField label="Description" class="col-span-2">
-                <UTextarea v-model="woForm.description" :rows="3" class="w-full" />
-              </UFormField>
-              <UFormField label="Notes" class="col-span-2">
-                <UTextarea v-model="woForm.notes" :rows="2" class="w-full" />
-              </UFormField>
-            </div>
-            <UAlert v-if="woError" color="error" variant="soft" :description="woError" class="mt-4" />
-          </div>
-          <div class="flex shrink-0 justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showWoModal = false">Cancel</UButton>
-            <UButton :loading="savingWo" leading-icon="i-heroicons-check" @click="submitCreateWorkOrder">
-              Create Work Order
-            </UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
+    <PmModal
+      v-model:open="showPm"
+      :pm-id="pmId"
+      @saved="onSaved"
+      @deleted="onSaved"
+      @make-work-order="makeWorkOrder"
+      @open-work-order="openWo"
+    />
+    <WorkOrderModal v-model:open="showWo" :work-order-id="woId" :prefill="woPrefill" @saved="onSaved" @deleted="onSaved" />
   </div>
 </template>

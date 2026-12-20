@@ -4,8 +4,9 @@ import type { WorkOrder, WorkOrderPart, AssetPM, PmPlans } from "~/types"
 /**
  * One record for a work order: pass an id to open it, or null to create a new one.
  * After creating, the record stays open on the new work order so parts can be added.
+ * `prefill` starts a new work order with values from where it came from (an issue, a PM).
  */
-const props = defineProps<{ workOrderId: number | null }>()
+const props = defineProps<{ workOrderId: number | null; prefill?: Partial<WorkOrder> }>()
 const open = defineModel<boolean>("open", { default: false })
 const emit = defineEmits<{ saved: [wo: WorkOrder]; deleted: [id: number] }>()
 
@@ -178,7 +179,11 @@ watch([open, () => props.workOrderId], ([isOpen, id]) => {
   tab.value = "details"
   currentId.value = id ?? null
   if (id == null) {
-    form.value = defaultForm()
+    form.value = { ...defaultForm(), ...(props.prefill ?? {}) }
+    // Load this asset's PMs without the asset watcher clearing a prefilled PM
+    loadedAssetId.value = form.value.asset_id
+    assetPMs.value = []
+    if (form.value.asset_id) getPMsByAsset(form.value.asset_id).then((l) => { assetPMs.value = l ?? [] }).catch(() => {})
     original.value = { ...form.value }
     parts.value = []
     loading.value = false

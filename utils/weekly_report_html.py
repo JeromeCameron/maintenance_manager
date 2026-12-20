@@ -1,433 +1,555 @@
-"""Generates the weekly maintenance report as a browser-readable HTML page."""
+"""Generates the weekly maintenance report as a browser-readable, printable HTML page.
 
-from collections import Counter, defaultdict
-from datetime import date
+The report reads like a briefing: each section opens with a sentence that states
+what happened, then lists only the rows worth acting on. Downtime figures count
+the production hours that fall inside the period (a stoppage that started before
+the week only counts for its hours inside the week), using the same shift- and
+holiday-aware day blocks as the monthly metrics, so the totals here match the
+dashboard, the downtime page and the reports page.
+"""
 
-from sqlmodel import Session
+from calendar import monthrange
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta
+from html import escape
+from typing import Iterable, Optional
 
-from utils.html_report_helpers import badge as _badge
-from utils.html_report_helpers import card as _card
-from utils.html_report_helpers import fmt_date as _fmt_date
-from utils.html_report_helpers import fmt_money as _fmt_money
-from utils.html_report_helpers import print_page_shell
-from utils.html_report_helpers import table as _table
-from utils.html_report_helpers import val as _val
+from sqlmodel import Session, select
+
+from crud.utility import get_holidays
+from schema.models import (
+    Asset, AssetModel, AssetPM, Budget, CommodityRate, CostCentre, Downtime, DowntimeCause,
+    DowntimeFactor, DowntimeFactorType, Invoice, Issue, IssueStatus, Location, PmPlans,
+    PurchaseOrder, WorkOrder, WorkOrderStatus,
+)
+from utils.down_hours import _iter_shift_overlaps
 from utils.prod_metrics import availability as calc_availability
-from utils.prod_metrics import mtbf as calc_mtbf
-from utils.weekly_report import _gather, _to_date, WeekRange
+from utils.utils import is_work_day, now_local, today_local
+from utils.weekly_report import _prev_week, _to_date
+
+AVAILABILITY_TARGET = 90
+OPEN_WO = {WorkOrderStatus.requested, WorkOrderStatus.scheduled, WorkOrderStatus.awaiting_parts,
+           WorkOrderStatus.awaiting_po, WorkOrderStatus.in_progress, WorkOrderStatus.on_hold}
+PRIORITY_RANK = {"High": 0, "Medium": 1, "Low": 2}
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
-# ── Helpers specific to this report ─────────────────────────────────────────────
+# ── Small formatting helpers ───────────────────────────────────────────────────
 
-def _status_badge(st: str) -> str:
-    color = {"operational": "green", "maintenance": "amber", "out_of_service": "red",
-             "disposed": "slate", "retired": "slate"}.get(st, "slate")
-    return _badge(st.replace("_", " ").title(), color)
+def _v(x) -> str:
+    return x.value if hasattr(x, "value") else (x or "")
 
 
-def _css_bar(value: float, max_val: float, color: str = "#2563eb") -> str:
-    pct = min(100, (value / max_val * 100)) if max_val else 0
-    label = f"{value:.1f}"
-    return (
-        f'<div style="display:flex;align-items:center;gap:8px">'
-        f'<div style="flex:1;background:#f1f5f9;border-radius:4px;height:10px;overflow:hidden">'
-        f'<div style="width:{pct:.1f}%;background:{color};height:100%;border-radius:4px"></div></div>'
-        f'<span style="font-size:11px;color:#64748b;white-space:nowrap;min-width:36px;text-align:right">{label}</span>'
-        f'</div>'
+def _h(n: float) -> str:
+    """Hours for running text: one decimal under 10, whole hours above."""
+    return str(round(n)) if n >= 9.95 else f"{n:.1f}".rstrip("0").rstrip(".")
+
+
+def _money(n: float) -> str:
+    if abs(n) >= 1_000_000:
+        return f"${n / 1_000_000:.2f}M"
+    if abs(n) >= 1_000:
+        return f"${n / 1_000:.1f}k"
+    return f"${n:,.0f}"
+
+
+def _day(d: Optional[date]) -> str:
+    return f"{d.strftime('%b')} {d.day}" if d else ""
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+def _human(s: str) -> str:
+    s = (s or "").replace("_", " ")
+    return s[:1].upper() + s[1:]
+
+
+def _e(s) -> str:
+    return escape(str(s)) if s is not None else ""
+
+
+def _clip(s: str, n: int) -> str:
+    s = (s or "").strip()
+    return s if len(s) <= n else s[:n].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
+
+
+def _num_word(n: int) -> str:
+    words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
+    return words[n] if 0 <= n < len(words) else str(n)
+
+
+# ── Data ───────────────────────────────────────────────────────────────────────
+
+def _hours_by_day(dt: Downtime, holidays: set[date]) -> dict[date, float]:
+    """Production hours lost on each work day of a stoppage (ongoing ones run to now)."""
+    if dt.start_date is None or dt.start_time is None:
+        return {}
+    start = datetime.combine(dt.start_date, dt.start_time)
+    end = datetime.combine(dt.end_date, dt.end_time) if dt.end_date and dt.end_time else now_local()
+    if end <= start:
+        return {}
+    out: dict[date, float] = defaultdict(float)
+    for day, hrs in _iter_shift_overlaps(start, end, holidays, bool(dt.shift_asset)):
+        if hrs > 0:
+            out[day] += hrs
+    return out
+
+
+def _sum_in(days: dict[date, float], start: date, end: date) -> float:
+    return sum(h for d, h in days.items() if start <= d <= end)
+
+
+def _gather(session: Session) -> dict:
+    today = today_local()
+    week = _prev_week()
+    m_s = today.replace(day=1)
+    p_e = m_s - timedelta(days=1)
+    p_s = p_e.replace(day=1)
+    p_like_e = date(p_s.year, p_s.month, min(today.day, monthrange(p_s.year, p_s.month)[1]))
+
+    q = lambda model: list(session.exec(select(model)).all())  # noqa: E731
+    assets, locations, downtimes = q(Asset), q(Location), q(Downtime)
+    holidays = {h.holiday_date for h in get_holidays(session)}
+
+    days_by_dt = {dt.downtime_id: _hours_by_day(dt, holidays) for dt in downtimes}
+    factors_by_dt: dict[int, list[DowntimeFactor]] = defaultdict(list)
+    for f in q(DowntimeFactor):
+        factors_by_dt[f.downtime_id].append(f)
+
+    return dict(
+        today=today, week=week, m_s=m_s, p_s=p_s, p_e=p_e, p_like_e=p_like_e, holidays=holidays,
+        assets=assets, asset_by_id={a.asset_id: a for a in assets},
+        location_name={l.location_id: l.name for l in locations},
+        shift_site={l.location_id: bool(l.shift_depot) for l in locations},
+        downtimes=downtimes, days_by_dt=days_by_dt, factors_by_dt=factors_by_dt,
+        cause_name={c.cause_id: c.name for c in q(DowntimeCause)},
+        factor_name={t.factor_type_id: t.name for t in q(DowntimeFactorType)},
+        models={m.model_no: m for m in q(AssetModel)},
+        rates=sorted(q(CommodityRate), key=lambda r: r.effective_date, reverse=True),
+        work_orders=q(WorkOrder), issues=q(Issue), asset_pms=q(AssetPM),
+        plan_name={p.pm_id: p.description or p.pm_id for p in q(PmPlans)},
+        budgets=q(Budget), invoices=q(Invoice), purchase_orders=q(PurchaseOrder),
+        cost_centre={c.gl_code: c.description or c.gl_code for c in q(CostCentre)},
     )
 
 
-def _kpi_row(items: list) -> str:
-    """items = list of (value, label, color_key)"""
-    palette = {
-        "green": ("#dcfce7", "#16a34a"),
-        "amber": ("#fef3c7", "#b45309"),
-        "red":   ("#fee2e2", "#dc2626"),
-        "blue":  ("#dbeafe", "#2563eb"),
-        "slate": ("#f1f5f9", "#64748b"),
-    }
-    cells = ""
-    for value, label, color in items:
-        bg, tc = palette.get(color, palette["slate"])
-        cells += (
-            f'<div style="flex:1;background:{bg};border-radius:10px;padding:18px 12px;'
-            f'text-align:center;border:1px solid {tc}22">'
-            f'<div style="font-size:32px;font-weight:800;color:{tc};line-height:1">{value}</div>'
-            f'<div style="font-size:11px;color:{tc};margin-top:6px;font-weight:500">{label}</div>'
-            f'</div>'
-        )
-    return f'<div style="display:flex;gap:12px;margin-bottom:16px">{cells}</div>'
+def _name(d: dict, asset_id: Optional[str]) -> str:
+    a = d["asset_by_id"].get(asset_id or "")
+    return (a.alias or a.asset_id) if a else (asset_id or "No asset")
+
+
+def _site(d: dict, asset_id: Optional[str]) -> str:
+    a = d["asset_by_id"].get(asset_id or "")
+    return d["location_name"].get(a.location_id, "") if a else ""
+
+
+def _waiting_share(d: dict, dt: Downtime) -> tuple[float, Optional[str]]:
+    """Share of a stoppage spent waiting (0–1, never more than the stoppage) and its main reason."""
+    fs = d["factors_by_dt"].get(dt.downtime_id, [])
+    raw = sum(f.delay_hours or 0 for f in fs)
+    full = dt.downtime_hours or 0
+    if not raw or not full:
+        return 0.0, None
+    top = max(fs, key=lambda f: f.delay_hours or 0)
+    return min(raw, full) / full, d["factor_name"].get(top.factor_type_id)
+
+
+def _unplanned_hours(d: dict, start: date, end: date, asset_filter: Optional[set] = None) -> dict[str, float]:
+    by_asset: dict[str, float] = defaultdict(float)
+    for dt in d["downtimes"]:
+        if dt.planned or (asset_filter is not None and dt.asset_id not in asset_filter):
+            continue
+        h = _sum_in(d["days_by_dt"].get(dt.downtime_id, {}), start, end)
+        if h > 0:
+            by_asset[dt.asset_id or ""] += h
+    return by_asset
+
+
+def _bales(d: dict, start: date, end: date) -> tuple[int, float]:
+    bales = value = 0.0
+    for dt in d["downtimes"]:
+        if dt.planned or not dt.asset_id:
+            continue
+        a = d["asset_by_id"].get(dt.asset_id)
+        m = d["models"].get(a.model_no) if a and a.model_no else None
+        if not m or not m.bale_time or not m.bale_weight:
+            continue
+        h = _sum_in(d["days_by_dt"].get(dt.downtime_id, {}), start, end)
+        if not h:
+            continue
+        lost = h * 60 / m.bale_time
+        rate = next((r.rate_per_lb for r in d["rates"] if dt.start_date and r.effective_date <= dt.start_date), 0)
+        bales += lost
+        value += lost * m.bale_weight * rate
+    return round(bales), value
+
+
+def _month_availability(d: dict, start: date, end_of_month: date, unplanned: float) -> float:
+    """Fleet availability as the monthly metrics work it out: the whole month's
+    scheduled hours, less planned stops, against unplanned hours."""
+    per_day = sum(16 if d["shift_site"].get(a.location_id, False) else 8
+                  for a in d["assets"] if _v(a.status) != "disposed")
+    work_days = sum(1 for i in range((end_of_month - start).days + 1)
+                    if is_work_day(start + timedelta(days=i), d["holidays"]))
+    planned = sum(_sum_in(d["days_by_dt"].get(dt.downtime_id, {}), start, end_of_month)
+                  for dt in d["downtimes"] if dt.planned)
+    return calc_availability(work_days * per_day, unplanned, planned)
 
 
 # ── Sections ───────────────────────────────────────────────────────────────────
 
-def _sec_assets(d: dict) -> str:
-    assets = d["assets"]
-    status_count: Counter = Counter(_val(a.status) for a in assets)
+def _bar(value: float, top: float, tone: str) -> str:
+    pct = max(2.0, min(100.0, value / top * 100)) if top and value > 0 else 0
+    return f'<span class="bar"><span class="fill {tone}" style="width:{pct:.1f}%"></span></span>'
 
-    kpi = _kpi_row([
-        (status_count.get("operational", 0),    "Operational",    "green"),
-        (status_count.get("maintenance", 0),     "Maintenance",    "amber"),
-        (status_count.get("out_of_service", 0),  "Out of Service", "red"),
-        (status_count.get("disposed", 0) + status_count.get("retired", 0), "Disposed / Retired", "slate"),
-    ])
+
+def _section(title: str, body: str, note: str = "") -> str:
+    note_html = f'<p class="lede">{note}</p>' if note else ""
+    return f'<section><h2>{title}</h2>{note_html}{body}</section>'
+
+
+def _table(headers: list[tuple[str, str]], rows: list[list[str]]) -> str:
+    head = "".join(f'<th class="{cls}">{_e(h)}</th>' for h, cls in headers)
+    body = "".join("<tr>" + "".join(f'<td class="{headers[i][1]}">{c}</td>' for i, c in enumerate(r)) + "</tr>" for r in rows)
+    return f'<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+
+
+def _down_now(d: dict) -> tuple[str, list]:
+    today = d["today"]
+    open_stops = {dt.asset_id: dt for dt in sorted(d["downtimes"], key=lambda x: x.start_date or date.min)
+                  if dt.end_date is None and dt.start_date}
+    rows = []
+    for a in d["assets"]:
+        st = _v(a.status)
+        stop = open_stops.get(a.asset_id)
+        if st not in ("out_of_service", "maintenance") and not stop:
+            continue
+        since = stop.start_date if stop else None
+        what = (stop.details if stop and stop.details else _human(_v(a.sub_status)) if a.sub_status else "No open stoppage recorded")
+        wait = ""
+        if stop:
+            share, reason = _waiting_share(d, stop)
+            if share and reason:
+                wait = _human(reason.lower())
+        wo = next((w for w in d["work_orders"] if w.asset_id == a.asset_id and w.status in OPEN_WO), None)
+        tone = "down" if st == "out_of_service" else "attn"
+        state = ("Down" if st == "out_of_service" else "In maintenance" if st == "maintenance"
+                 else "Stopped, but marked running")
+        if stop and stop.planned:
+            state += ", planned"
+        rows.append(dict(asset=a, since=since, what=what, wait=wait, wo=wo, tone=tone, state=state,
+                         days=(today - since).days if since else None))
+    rows.sort(key=lambda r: (r["tone"] != "down", -(r["days"] or -1)))
+    html = ""
+    for r in rows:
+        a = r["asset"]
+        age = f'{r["days"]} {_plural(r["days"], "day", "days")}' if r["days"] is not None else "No stoppage logged"
+        meta = ", ".join(x for x in [_site(d, a.asset_id), f'WO {r["wo"].work_order_id}' if r["wo"] else "no open work order"] if x)
+        html += (
+            f'<div class="row"><span class="tile {r["tone"]}"></span>'
+            f'<div class="grow"><p><strong>{_e(a.alias or a.asset_id)}</strong> <span class="muted">{_e(meta)}</span></p>'
+            f'<p class="muted">{_e(_clip(r["what"], 90))}{". " + _e(r["wait"]) if r["wait"] else ""}</p></div>'
+            f'<div class="right"><p class="{r["tone"]}-ink">{r["state"]}</p><p class="muted">{age}</p></div></div>'
+        )
+    return html, rows
+
+
+def _sec_week(d: dict) -> tuple[str, dict]:
+    w = d["week"]
+    stops = []
+    for dt in d["downtimes"]:
+        h = _sum_in(d["days_by_dt"].get(dt.downtime_id, {}), w.start, w.end)
+        if h <= 0:
+            continue
+        stops.append((dt, h))
+    stops.sort(key=lambda x: -x[1])
+    unplanned = [(dt, h) for dt, h in stops if not dt.planned]
+    planned = [(dt, h) for dt, h in stops if dt.planned]
+    total = sum(h for _, h in unplanned)
+    waiting = sum(h * _waiting_share(d, dt)[0] for dt, h in unplanned)
 
     rows = []
-    for a in sorted(assets, key=lambda x: x.asset_id or ""):
-        st = _val(a.status)
-        cat = _val(a.category).replace("_", " ").title() if a.category else "—"
-        sub = _val(a.sub_status).replace("_", " ").title() if a.sub_status else "—"
+    for dt, h in stops:
+        share, reason = _waiting_share(d, dt)
+        cause = d["cause_name"].get(dt.cause_id, "") if dt.cause_id else ""
+        span_end = "still stopped" if dt.end_date is None else _day(dt.end_date)
         rows.append([
-            f'<strong>{a.asset_id or "—"}</strong>',
-            a.alias or "—",
-            cat,
-            _status_badge(st) if st else "—",
-            sub,
+            f'<strong>{_e(_name(d, dt.asset_id))}</strong><br><span class="muted">{_e(_clip(dt.details, 70))}</span>',
+            _e(cause) if cause else '<span class="attn-ink">No cause yet</span>',
+            f'{_day(dt.start_date)} to {span_end}',
+            (f'{_h(h * share)} h, {_e(reason.lower())}' if share and reason else '<span class="muted">None recorded</span>'),
+            f'<span class="{"muted" if dt.planned else "down-ink"}">{_h(h)} h{" planned" if dt.planned else ""}</span>',
         ])
+    body = _table([("Machine", ""), ("Cause", ""), ("Stopped", "nowrap"), ("Waiting", ""), ("Hours in week", "num")], rows) if rows else '<p class="muted">No stoppages last week.</p>'
+    if total:
+        n = len(unplanned)
+        note = f"{_num_word(n)} unplanned {_plural(n, 'stoppage', 'stoppages')} cost {_h(total)} production hours"
+        note += f", {_h(waiting)} h of it waiting rather than repairing." if waiting >= 0.5 else "."
+        if planned:
+            note += f" Planned work took another {_h(sum(h for _, h in planned))} h."
+        note += " Hours count only the part of each stoppage inside the week."
+    else:
+        note = "Nothing stopped unplanned." + (f" Planned work took {_h(sum(h for _, h in planned))} h." if planned else "")
+    return _section("Last week's stoppages", body, note), dict(total=total, count=len(unplanned), waiting=waiting, top=unplanned[0] if unplanned else None)
 
-    tbl = _table(["Asset ID", "Alias", "Category", "Status", "Sub-Status"], rows)
-    return _card("1. Asset Summary", kpi + tbl, "▦")
+
+def _sec_month(d: dict) -> tuple[str, dict]:
+    today, m_s, p_s, p_like_e = d["today"], d["m_s"], d["p_s"], d["p_like_e"]
+    cur = _unplanned_hours(d, m_s, today)
+    prev_like = _unplanned_hours(d, p_s, p_like_e)
+    prev_full = sum(_unplanned_hours(d, p_s, d["p_e"]).values())
+    total, prev_total = sum(cur.values()), sum(prev_like.values())
+    end_of_month = date(m_s.year, m_s.month, monthrange(m_s.year, m_s.month)[1])
+    avail = _month_availability(d, m_s, end_of_month, total)
+    bales, value = _bales(d, m_s, today)
+    month, prev = m_s.strftime("%B"), p_s.strftime("%B")
+
+    ids = sorted(set(cur) | set(prev_like), key=lambda i: -(cur.get(i, 0)))
+    top = max([*cur.values(), *prev_like.values(), 1])
+    rows = [[
+        f'<strong>{_e(_name(d, i))}</strong>',
+        f'{_bar(cur.get(i, 0), top, "down")}',
+        f'{_h(cur.get(i, 0))} h' if cur.get(i) else '<span class="muted">0</span>',
+        f'{_bar(prev_like.get(i, 0), top, "muted")}',
+        f'<span class="muted">{_h(prev_like.get(i, 0))} h</span>' if prev_like.get(i) else '<span class="muted">0</span>',
+    ] for i in ids]
+    body = _table([("Machine", ""), (f"{month} 1 to {today.day}", "barcol"), ("", "num"),
+                   (f"{prev} 1 to {p_like_e.day}", "barcol"), ("", "num")], rows) if rows else ""
+
+    if prev_total < 0.05:
+        cmp = f"none in the same days of {prev}" if total else ""
+    else:
+        r = total / prev_total
+        cmp = (f"{r:.1f} times the same days of {prev}" if r >= 2 else
+               f"up from {_h(prev_total)} h in the same days of {prev}" if r >= 1.15 else
+               f"down from {_h(prev_total)} h in the same days of {prev}" if r <= 0.87 else
+               f"about the same as the same days of {prev}")
+    note = f"{_h(total)} h lost to unplanned stops so far{', ' + cmp if cmp else ''}. {prev} as a whole lost {_h(prev_full)} h."
+    if bales:
+        note += f" About {bales:,} {_plural(bales, 'bale', 'bales')} not made, worth about ${round(value, -2 if value >= 1000 else 0):,.0f}."
+    note += f" Availability {avail:.1f}% against a {AVAILABILITY_TARGET}% target."
+    return _section(f"{month} so far", body, note), dict(total=total, avail=avail)
 
 
-def _sec_downtime_week(d: dict) -> str:
-    week_dts = d["week_dts"]
-    week: WeekRange = d["week"]
-    total_hrs = sum(dt.downtime_hours or 0 for dt in week_dts)
-
-    kpi = _kpi_row([
-        (len(week_dts), "Events", "red"),
-        (f"{total_hrs:.1f}h", "Hours Lost", "amber"),
-    ])
-
+def _sec_work(d: dict) -> str:
+    w, today = d["week"], d["today"]
+    opened = [x for x in d["work_orders"] if w.contains(x.issue_date)]
+    done = [x for x in d["work_orders"] if w.contains(x.date_completed)]
+    open_wos = sorted((x for x in d["work_orders"] if x.status in OPEN_WO),
+                      key=lambda x: (PRIORITY_RANK.get(_v(x.priority), 3), _to_date(x.issue_date) or date.max))
+    late = [x for x in open_wos if x.expected_date and _to_date(x.expected_date) < today]
     rows = []
-    for dt in sorted(week_dts, key=lambda x: str(x.start_date or "")):
-        planned_badge = _badge("Planned", "blue") if dt.planned else _badge("Unplanned", "red")
+    for x in open_wos[:12]:
+        exp = _to_date(x.expected_date)
+        late_days = (today - exp).days if exp and exp < today else 0
         rows.append([
-            dt.asset_id or "—",
-            _fmt_date(dt.start_date),
-            _fmt_date(dt.end_date),
-            f"<strong>{(dt.downtime_hours or 0):.1f}h</strong>",
-            planned_badge,
-            (dt.component_affected or "—")[:35],
-            (dt.details or "—")[:50],
+            f'<strong>WO {x.work_order_id}</strong>',
+            f'{_e(_name(d, x.asset_id))}<br><span class="muted">{_e(_clip(x.description or _human(_v(x.typ)), 70))}</span>',
+            f'<span class="{"attn-ink" if _v(x.priority) == "High" else ""}">{_e(_v(x.priority))}</span>',
+            _e(_human(_v(x.status)).lower()),
+            (f'<span class="down-ink">{late_days} {_plural(late_days, "day", "days")} late</span>' if late_days
+             else f'due {_day(exp)}' if exp else '<span class="muted">no date</span>'),
         ])
-    tbl = _table(["Asset", "Start", "End", "Hours", "Planned", "Component", "Details"], rows)
-
-    summary = f'<p style="font-size:13px;color:#64748b;margin:0 0 12px">Period: <strong style="color:#1e293b">{week.label()}</strong></p>'
-    return _card("2. Downtime – Previous Week", summary + kpi + tbl, "⏱")
-
-
-def _sec_downtime_month(d: dict) -> str:
-    m_s, p_s = d["m_s"], d["p_s"]
-    today      = d["today"]
-    curr_hrs   = d["curr_month_hrs"]
-    prev_hrs   = d["prev_like_hrs"]
-    prev_like_end = d["prev_like_end"]
-    curr_by    = d["curr_by_asset"]
-    prev_by    = d["prev_like_by_asset"]
-
-    # Like-for-like period labels
-    curr_label = f"{m_s.strftime('%-d %b')} – {today.strftime('%-d %b %Y')}"
-    prev_label = f"{p_s.strftime('%-d %b')} – {prev_like_end.strftime('%-d %b %Y')}"
-
-    delta = curr_hrs - prev_hrs
-    delta_str = f"+{delta:.1f}h" if delta >= 0 else f"{delta:.1f}h"
-    delta_col = "red" if delta > 0 else "green"
-
-    kpi = _kpi_row([
-        (f"{curr_hrs:.1f}h", curr_label, "blue"),
-        (f"{prev_hrs:.1f}h", prev_label, "slate"),
-        (delta_str, "Change vs same period", delta_col),
-    ])
-
-    all_ids = sorted(set(curr_by) | set(prev_by))
-    chart = ""
-    if all_ids:
-        mx = max(max(curr_by.values(), default=0), max(prev_by.values(), default=0), 1)
-        rows_html = ""
-        for asset in all_ids:
-            c = curr_by.get(asset, 0)
-            p = prev_by.get(asset, 0)
-            rows_html += (
-                f'<div style="margin-bottom:10px">'
-                f'<div style="font-size:11px;font-weight:600;color:#1e293b;margin-bottom:4px">{asset}</div>'
-                f'<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px">'
-                f'<span style="font-size:10px;color:#64748b;width:70px">{p_s.strftime("%b %y")}</span>'
-                f'{_css_bar(p, mx, "#94a3b8")}</div>'
-                f'<div style="display:flex;align-items:center;gap:6px">'
-                f'<span style="font-size:10px;color:#2563eb;width:70px">{m_s.strftime("%b %y")}</span>'
-                f'{_css_bar(c, mx, "#2563eb")}</div>'
-                f'</div>'
-            )
-        chart = (
-            f'<div style="margin-top:16px">'
-            f'<p style="font-size:12px;font-weight:600;color:#64748b;margin:0 0 4px">Downtime by Asset – Like-for-Like</p>'
-            f'<p style="font-size:11px;color:#94a3b8;margin:0 0 12px">Both periods cover the same number of days (1st – {today.day}th of each month)</p>'
-            f'{rows_html}</div>'
-        )
-
-    return _card("3. Downtime – Month Comparison (Like-for-Like)", kpi + chart, "📊")
-
-
-def _sec_bales(d: dict) -> str:
-    wb, wv = d["week_bales"]
-    mb, mv = d["month_bales"]
-    rows = [
-        ["Previous Week", f"<strong>{wb:,}</strong>", f"<strong>{_fmt_money(wv)}</strong>"],
-        ["Month to Date", f"<strong>{mb:,}</strong>", f"<strong>{_fmt_money(mv)}</strong>"],
-    ]
-    tbl = _table(["Period", "Bales Lost", "Est. Value (USD)"], rows)
-    note = '<p style="font-size:11px;color:#94a3b8;margin:8px 0 0">Calculated from downtime hours × bale rate × commodity price.</p>'
-    return _card("4. Bales Lost & Estimated Cost", tbl + note, "📦")
-
-
-def _sec_work_orders(d: dict) -> str:
-    week_wos, open_wos = d["week_wos"], d["open_wos"]
-    week: WeekRange = d["week"]
-    started   = [w for w in week_wos if week.contains(w.issue_date)]
-    completed = [w for w in week_wos if week.contains(w.date_completed)]
-
-    kpi = _kpi_row([
-        (len(started),   "Started This Week",    "blue"),
-        (len(completed), "Completed This Week",  "green"),
-        (len(open_wos),  "Total Open",           "amber"),
-    ])
-
-    rows = []
-    for w in sorted(week_wos, key=lambda x: str(x.issue_date or "")):
-        pri = _val(w.priority) if w.priority else ""
-        pri_col = {"high": "red", "High": "red", "medium": "amber", "Medium": "amber"}.get(pri, "slate")
-        st = _val(w.status) if w.status else ""
-        rows.append([
-            f'<strong>WO-{w.work_order_id}</strong>',
-            w.asset_id or "—",
-            (_val(w.typ) or "—").replace("_", " ").title(),
-            _badge(pri.title(), pri_col) if pri else "—",
-            _badge(st.replace("_", " ").title(), "blue") if st else "—",
-            _fmt_date(w.issue_date),
-            _fmt_date(w.date_completed),
-            (w.description or "—")[:55],
-        ])
-    tbl = _table(["WO #", "Asset", "Type", "Priority", "Status", "Issued", "Completed", "Description"], rows)
-
-    # Open WOs by status
-    status_counts: Counter = Counter(_val(w.status) for w in open_wos)
-    open_html = ""
-    if status_counts:
-        mx = max(status_counts.values(), default=1)
-        bars = "".join(
-            f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">'
-            f'<div style="width:130px;font-size:11px;color:#64748b;text-align:right;flex-shrink:0">{st.replace("_"," ").title()}</div>'
-            f'{_css_bar(cnt, mx, "#2563eb")}</div>'
-            for st, cnt in sorted(status_counts.items(), key=lambda x: -x[1])
-        )
-        open_html = (
-            f'<div style="margin-top:20px">'
-            f'<p style="font-size:12px;font-weight:600;color:#64748b;margin:0 0 10px">Open Work Orders by Status</p>'
-            f'{bars}</div>'
-        )
-
-    return _card("5. Work Orders", kpi + tbl + open_html, "🔧")
+    high = sum(1 for x in open_wos if _v(x.priority) == "High")
+    note = (f"{_num_word(len(opened))} opened and {_num_word(len(done)).lower()} completed last week. "
+            f"{len(open_wos)} open now{f', {high} high priority' if high else ''}"
+            f"{f', and {len(late)} past {_plural(len(late), "its", "their")} expected date' if late else ''}.")
+    body = _table([("Work order", "nowrap"), ("Machine and job", ""), ("Priority", ""), ("Status", ""), ("When", "nowrap")], rows) if rows else '<p class="muted">No open work orders.</p>'
+    if len(open_wos) > 12:
+        body += f'<p class="muted small">And {len(open_wos) - 12} more in the app.</p>'
+    return _section("Work orders", body, note)
 
 
 def _sec_pm(d: dict) -> str:
-    overdue, due_soon = d["overdue_pms"], d["due_soon_pms"]
-    active_total = len([p for p in d["asset_pms"] if p.active])
     today = d["today"]
-    pct = ((active_total - len(overdue)) / active_total * 100) if active_total else 0
-    pct_col = "green" if pct >= 90 else "amber" if pct >= 70 else "red"
-
-    kpi = _kpi_row([
-        (active_total,     "Active PMs",        "blue"),
-        (len(overdue),     "Overdue",           "red"),
-        (len(due_soon),    "Due in 14 Days",    "amber"),
-        (f"{pct:.0f}%",   "Compliance",        pct_col),
-    ])
-
+    active = [p for p in d["asset_pms"] if p.active and p.next_service]
+    overdue = sorted((p for p in active if _to_date(p.next_service) < today), key=lambda p: _to_date(p.next_service))
+    soon = sorted((p for p in active if today <= _to_date(p.next_service) <= today + timedelta(days=14)), key=lambda p: _to_date(p.next_service))
     rows = []
-    for p in sorted(overdue, key=lambda x: _to_date(x.next_service) or date.max):
+    for p in [*overdue, *soon]:
         ns = _to_date(p.next_service)
-        days_od = (today - ns).days if ns else "—"
+        late = (today - ns).days
         rows.append([
-            str(p.id), p.asset_id or "—", p.pm_plan_id or "—",
-            _fmt_date(p.last_service), _fmt_date(p.next_service),
-            f'<strong style="color:#dc2626">{days_od} days</strong>',
+            f'<strong>{_e(_name(d, p.asset_id))}</strong>',
+            _e(d["plan_name"].get(p.pm_plan_id, p.pm_plan_id or "")),
+            _day(_to_date(p.last_service)) or '<span class="muted">never</span>',
+            (f'<span class="down-ink">{late} {_plural(late, "day", "days")} late</span>' if late > 0 else f"due {_day(ns)}"),
         ])
-    tbl = _table(["PM ID", "Asset", "Plan", "Last Service", "Next Service", "Days Overdue"], rows)
-    note = "" if rows else '<p style="font-size:12px;color:#16a34a;margin-top:8px">✓ No overdue PMs — fully compliant.</p>'
-    return _card("6. PM Compliance", kpi + (tbl if rows else "") + note, "📅")
-
-
-def _sec_finance(d: dict) -> str:
-    month_bud, month_inv = d["month_bud"], d["month_inv"]
-    prev_bud, prev_inv   = d["prev_bud"],  d["prev_inv"]
-    m_s, p_s             = d["m_s"],       d["p_s"]
-
-    total_bud  = sum(b.amount for b in month_bud)
-    total_act  = sum(i.subtotal for i in month_inv)
-    prev_bud_t = sum(b.amount for b in prev_bud)
-    prev_act_t = sum(i.subtotal for i in prev_inv)
-    variance   = total_bud - total_act
-
-    kpi = _kpi_row([
-        (_fmt_money(total_bud),  f"Budget ({m_s.strftime('%b %Y')})",  "blue"),
-        (_fmt_money(total_act),  f"Actual ({m_s.strftime('%b %Y')})",  "amber"),
-        (_fmt_money(variance),   "Variance",  "green" if variance >= 0 else "red"),
-    ])
-
-    rows = [
-        [m_s.strftime("%B %Y"), _fmt_money(total_bud), _fmt_money(total_act),
-         _fmt_money(variance),
-         f"{total_act / total_bud * 100:.1f}%" if total_bud else "—"],
-        [p_s.strftime("%B %Y"), _fmt_money(prev_bud_t), _fmt_money(prev_act_t),
-         _fmt_money(prev_bud_t - prev_act_t),
-         f"{prev_act_t / prev_bud_t * 100:.1f}%" if prev_bud_t else "—"],
-    ]
-    tbl = _table(["Period", "Budget", "Actual", "Variance", "Utilisation"], rows)
-
-    # Budget by GL code bars
-    bud_by_gl: dict[str, float] = defaultdict(float)
-    for b in month_bud:
-        if b.gl_code:
-            bud_by_gl[b.gl_code] += b.amount
-    chart = ""
-    if bud_by_gl:
-        mx = max(bud_by_gl.values())
-        bars = "".join(
-            f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">'
-            f'<div style="width:120px;font-size:11px;color:#64748b;text-align:right;flex-shrink:0">{gl[:22]}</div>'
-            f'{_css_bar(amt, mx, "#2563eb")}</div>'
-            for gl, amt in sorted(bud_by_gl.items(), key=lambda x: -x[1])
-        )
-        chart = (
-            f'<div style="margin-top:20px">'
-            f'<p style="font-size:12px;font-weight:600;color:#64748b;margin:0 0 10px">Budget by GL Code – {m_s.strftime("%B %Y")}</p>'
-            f'{bars}</div>'
-        )
-
-    return _card("7. Finance – Spend vs Budget", kpi + tbl + chart, "💰")
+    on_time = (len(active) - len(overdue)) / len(active) * 100 if active else 100
+    note = (f"{_num_word(len(overdue))} {_plural(len(overdue), 'service is', 'services are')} overdue and "
+            f"{_num_word(len(soon)).lower()} {_plural(len(soon), 'is', 'are')} due in the next two weeks. "
+            f"{on_time:.0f}% of {len(active)} active plans are on schedule.")
+    body = _table([("Machine", ""), ("Plan", ""), ("Last done", "nowrap"), ("Next", "nowrap")], rows) if rows else ""
+    return _section("Preventive maintenance", body, note)
 
 
 def _sec_issues(d: dict) -> str:
-    open_iss, week_iss = d["open_iss"], d["week_iss"]
+    w = d["week"]
+    open_iss = sorted((i for i in d["issues"] if i.status in (IssueStatus.open, IssueStatus.in_review)),
+                      key=lambda i: (SEVERITY_RANK.get(_v(i.severity), 4), -(i.reported_at.timestamp() if i.reported_at else 0)))
+    new = [i for i in d["issues"] if w.contains(_to_date(i.reported_at))]
+    serious = [i for i in open_iss if _v(i.severity) in ("high", "critical")]
+    rows = [[
+        f'<strong>{_e(_name(d, i.asset_id))}</strong><br><span class="muted">{_e(_clip(i.description, 80))}</span>',
+        f'<span class="{"down-ink" if _v(i.severity) == "critical" else "attn-ink" if _v(i.severity) == "high" else ""}">{_e(_human(_v(i.severity)))}</span>',
+        _e(_human(_v(i.status)).lower()),
+        _day(_to_date(i.reported_at)),
+    ] for i in open_iss[:10]]
+    new_txt = "none" if not new else _num_word(len(new)).lower()
+    note = (f"{len(open_iss)} open, {new_txt} reported last week"
+            f"{f', {len(serious)} high or critical' if serious else ''}.")
+    body = _table([("Machine and issue", ""), ("Severity", ""), ("Status", ""), ("Reported", "nowrap")], rows) if rows else ""
+    if len(open_iss) > 10:
+        body += f'<p class="muted small">And {len(open_iss) - 10} more in the app.</p>'
+    return _section("Issues", body, note)
 
-    kpi = _kpi_row([
-        (len(open_iss),  "Open Issues",      "amber"),
-        (len(week_iss),  "New This Week",    "blue"),
-    ])
 
+def _sec_spend(d: dict) -> str:
+    today, m_s = d["today"], d["m_s"]
+    fy_end_year = today.year + 1 if today.month >= 4 else today.year
+    fy_s, fy_e = date(fy_end_year - 1, 4, 1), date(fy_end_year, 3, 31)
+    fy = f"FY{str(fy_end_year)[-2:]}"
+    po_gl = {p.po_no: p.cost_centre_id for p in d["purchase_orders"] if p.cost_centre_id}
+
+    def inv_date(i: Invoice) -> Optional[date]:
+        return _to_date(i.invoice_date or i.rec_date or i.job_date)
+
+    def inv_gl(i: Invoice) -> Optional[str]:
+        return i.cost_centre_id or (po_gl.get(i.po_no) if i.po_no else None)
+
+    def between(v, a, b) -> bool:
+        x = _to_date(v)
+        return x is not None and a <= x <= b
+
+    month_inv = sum(i.subtotal for i in d["invoices"] if between(inv_date(i), m_s, today))
+    month_bud = sum(b.amount for b in d["budgets"] if between(b.month, m_s, m_s))
+    fy_inv = [i for i in d["invoices"] if between(inv_date(i), fy_s, fy_e)]
+    fy_bud = [b for b in d["budgets"] if between(b.month, fy_s, fy_e)]
+    fy_spent, fy_budget = sum(i.subtotal for i in fy_inv), sum(b.amount for b in fy_bud)
+
+    by_gl_bud: dict[str, float] = defaultdict(float)
+    by_gl_act: dict[str, float] = defaultdict(float)
+    for b in fy_bud:
+        if b.gl_code:
+            by_gl_bud[b.gl_code] += b.amount
+    for i in fy_inv:
+        gl = inv_gl(i)
+        if gl:
+            by_gl_act[gl] += i.subtotal
+    lines = sorted(({"gl": gl, "bud": by_gl_bud.get(gl, 0), "act": by_gl_act.get(gl, 0)}
+                    for gl in set(by_gl_bud) | set(by_gl_act)), key=lambda x: -(x["act"] / x["bud"] if x["bud"] else 9))
     rows = []
-    sev_colors = {"critical": "red", "high": "amber", "medium": "blue", "low": "slate"}
-    for iss in sorted(open_iss, key=lambda x: str(x.reported_at or ""), reverse=True):
-        sev = _val(iss.severity) if iss.severity else ""
-        st  = _val(iss.status)  if iss.status  else ""
+    for ln in lines[:8]:
+        pct = ln["act"] / ln["bud"] * 100 if ln["bud"] else None
+        tone = "down" if pct is None or pct > 100 else "attn" if pct > 85 else "plan"
+        left = ln["bud"] - ln["act"]
         rows.append([
-            f'<strong>#{iss.id}</strong>',
-            iss.asset_id or "—",
-            _badge(sev.title(), sev_colors.get(sev, "slate")) if sev else "—",
-            _badge(st.replace("_", " ").title(), "blue") if st else "—",
-            _fmt_date(_to_date(iss.reported_at)),
-            (iss.description or "—")[:60],
+            f'<strong>{_e(ln["gl"])}</strong><br><span class="muted">{_e(_clip(d["cost_centre"].get(ln["gl"], ""), 56))}</span>',
+            _bar(ln["act"], ln["bud"] or ln["act"] or 1, tone),
+            f'{_money(ln["act"])} <span class="muted">of {_money(ln["bud"])}</span>',
+            f'<span class="{"down-ink" if left < 0 else "muted"}">{_money(-left) + " over" if left < 0 else _money(left) + " left"}</span>',
         ])
-    tbl = _table(["ID", "Asset", "Severity", "Status", "Reported", "Description"], rows)
-    return _card("8. Issues", kpi + (tbl if rows else '<p style="color:#94a3b8;font-size:12px">No open issues.</p>'), "⚠️")
+    months_in = (today.year - fy_s.year) * 12 + today.month - fy_s.month + 1
+    fy_pct = fy_spent / fy_budget * 100 if fy_budget else 0
+    note = (f"{m_s.strftime('%B')} so far: {_money(month_inv)} invoiced against {_money(month_bud)} budgeted"
+            f"{f' ({month_inv / month_bud * 100:.0f}%)' if month_bud else ''}. "
+            f"{fy} is {months_in} {_plural(months_in, 'month', 'months')} in with {_money(fy_spent)} of {_money(fy_budget)} spent ({fy_pct:.0f}%).")
+    body = _table([("Cost centre, closest to budget first", ""), ("", "barcol"), (fy, "num nowrap"), ("", "num nowrap")], rows) if rows else ""
+    return _section("Spend", body, note)
 
 
-def _sec_reliability(d: dict) -> str:
-    assets = d["assets"]
-    m_s    = d["m_s"]
-    curr_by_asset     = d["curr_by_asset"]   # properly attributed hours per asset, MTD
-    planned_by_asset: dict[str, float] = d.get("planned_by_asset", {})
-    scheduled_by_asset: dict[str, float] = d.get("scheduled_by_asset", {})
+# ── Page ───────────────────────────────────────────────────────────────────────
 
-    # Count failure events per asset (events that started in the current month).
-    # Planned downtime isn't a failure; its hours come out of scheduled time.
-    month_dts = d["month_dts"]
-    failures_by_asset: dict[str, int] = defaultdict(int)
-    for dt in month_dts:
-        if dt.asset_id and not dt.planned:
-            failures_by_asset[dt.asset_id] += 1
+_CSS = """
+@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap');
+:root{--ground:#E6E9E3;--paper:#FBFBF8;--ink:#1E2A2F;--ink2:#56646A;--rule:#C9CFC6;--run:#2F7D5B;--attn:#D99A1E;--attn-ink:#8A5E00;--down:#C2372B;--plan:#3B5B8E}
+*{box-sizing:border-box}
+html{background:var(--ground)}
+body{margin:0;font-family:Barlow,system-ui,sans-serif;color:var(--ink);font-size:13.5px;line-height:1.5;font-variant-numeric:tabular-nums}
+.toolbar{position:sticky;top:0;z-index:2;display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;background:var(--ground);border-bottom:1px solid var(--rule)}
+.toolbar button{font:inherit;font-size:13px;padding:6px 12px;border-radius:4px;border:1px solid var(--rule);background:var(--paper);color:var(--ink);cursor:pointer}
+.toolbar button.primary{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.page{max-width:820px;margin:24px auto 48px;background:var(--paper);border:1px solid var(--rule);border-radius:6px;padding:40px 48px}
+.kicker{font-size:13px;color:var(--ink2);margin:0}
+h1{font-family:'Barlow Semi Condensed',Barlow,sans-serif;font-weight:600;font-size:30px;line-height:1.15;margin:4px 0 0}
+.meta{color:var(--ink2);margin:6px 0 0;font-size:13px}
+.headline{margin:28px 0 0;padding:18px 0 0;border-top:2px solid var(--ink)}
+.headline p.big{font-family:'Barlow Semi Condensed',Barlow,sans-serif;font-size:21px;font-weight:500;line-height:1.3;margin:0}
+.headline p{margin:8px 0 0;color:var(--ink2);font-size:14px}
+section{margin-top:30px;break-inside:avoid-page}
+h2{font-family:'Barlow Semi Condensed',Barlow,sans-serif;font-weight:600;font-size:17px;margin:0;padding-bottom:6px;border-bottom:1px solid var(--rule)}
+.lede{margin:8px 0 10px;font-size:14px}
+table{width:100%;border-collapse:collapse}
+th{font-weight:500;font-size:12px;color:var(--ink2);text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid var(--rule)}
+td{padding:7px 8px 7px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+tr{break-inside:avoid}
+.num{text-align:right;white-space:nowrap}.nowrap{white-space:nowrap}.barcol{width:22%}
+td.barcol{vertical-align:middle}
+.bar{display:block;height:8px;background:color-mix(in srgb,var(--rule) 55%,transparent);border-radius:2px;overflow:hidden}
+.fill{display:block;height:100%;border-radius:2px}
+.fill.down{background:var(--down)}.fill.attn{background:var(--attn)}.fill.plan{background:var(--plan)}.fill.muted{background:var(--ink2);opacity:.45}
+.muted{color:var(--ink2)}.small{font-size:12px;margin:6px 0 0}
+.down-ink{color:var(--down)}.attn-ink{color:var(--attn-ink)}.run-ink{color:var(--run)}
+.row{display:flex;gap:12px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--rule)}
+.row p{margin:0}.grow{flex:1;min-width:0}.right{text-align:right;white-space:nowrap}
+.tile{flex:none;width:14px;height:14px;border-radius:3px;margin-top:3px}
+.tile.down{background:var(--down);outline:2px solid var(--down);outline-offset:2px}.tile.attn{background:var(--attn)}
+footer{margin-top:36px;padding-top:10px;border-top:1px solid var(--rule);font-size:12px;color:var(--ink2)}
+@media (max-width:640px){.page{margin:0;border:0;border-radius:0;padding:24px 18px}.barcol{display:none}h1{font-size:25px}
+  td,th{font-size:12.5px;padding-right:6px}.nowrap{white-space:normal}td{overflow-wrap:anywhere}}
+@page{size:A4;margin:14mm 14mm 16mm}
+@media print{html,body{background:#fff}.toolbar{display:none}.page{max-width:none;margin:0;border:0;padding:0;background:#fff}
+  .bar,.fill,.tile{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+"""
 
-    rows = []
-    avail_data = []
-    for a in sorted(assets, key=lambda x: x.asset_id or ""):
-        n       = failures_by_asset.get(a.asset_id, 0)
-        planned = planned_by_asset.get(a.asset_id, 0.0)
-        dt_hrs  = curr_by_asset.get(a.asset_id, 0.0) - planned
-        sched   = scheduled_by_asset.get(a.asset_id, 0) or 0
-        avail = calc_availability(sched, dt_hrs, planned) if sched > 0 else 100.0
-        mttr  = dt_hrs / n if n else None
-        mtbf  = calc_mtbf(sched, dt_hrs, n, planned) if n else None
-        avail_col = "#16a34a" if avail >= 90 else "#b45309" if avail >= 75 else "#dc2626"
-        rows.append([
-            f'<strong>{a.asset_id or "—"}</strong>',
-            a.alias or "—",
-            str(n),
-            f"{dt_hrs:.1f}h",
-            f"{mttr:.1f}h" if mttr is not None else "—",
-            f"{mtbf:.1f}h" if mtbf is not None else "—",
-            f'<strong style="color:{avail_col}">{avail:.1f}%</strong>',
-        ])
-        if a.asset_id:
-            avail_data.append((a.asset_id, avail))
-
-    tbl = _table(["Asset", "Alias", "Failures", "DT Hours", "MTTR", "MTBF", "Availability"], rows)
-
-    chart = ""
-    if avail_data:
-        mx = 100
-        sorted_avail = sorted(avail_data, key=lambda x: x[1])
-        bars = "".join(
-            f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">'
-            f'<div style="width:110px;font-size:11px;color:#64748b;text-align:right;flex-shrink:0">{asset}</div>'
-            f'<div style="flex:1;background:#f1f5f9;border-radius:4px;height:10px;overflow:hidden;position:relative">'
-            f'<div style="width:{avail:.1f}%;background:{"#16a34a" if avail >= 90 else "#b45309" if avail >= 75 else "#dc2626"};height:100%;border-radius:4px"></div>'
-            f'<div style="position:absolute;top:0;left:90%;width:1px;height:100%;background:#16a34a66"></div>'
-            f'</div>'
-            f'<span style="font-size:11px;color:#64748b;width:40px;text-align:right">{avail:.1f}%</span>'
-            f'</div>'
-            for asset, avail in sorted_avail
-        )
-        chart = (
-            f'<div style="margin-top:20px">'
-            f'<p style="font-size:12px;font-weight:600;color:#64748b;margin:0 0 10px">'
-            f'Asset Availability – {m_s.strftime("%B %Y")} '
-            f'<span style="font-size:10px;font-weight:400">(dotted line = 90% target)</span></p>'
-            f'{bars}</div>'
-        )
-
-    note = '<p style="font-size:11px;color:#94a3b8;margin:8px 0 0">Scheduled hours calculated per asset from depot shift pattern (single or double shift).</p>'
-    return _card(f"9. Reliability Summary – {m_s.strftime('%B %Y')}", tbl + chart + note, "📈")
-
-
-# ── Main entry point ───────────────────────────────────────────────────────────
 
 def generate_weekly_report_html(session: Session) -> str:
     d = _gather(session)
-    week: WeekRange = d["week"]
-    today = d["today"]
+    w, today = d["week"], d["today"]
+    same_month = w.start.month == w.end.month
+    period = (f"{w.start.day} to {w.end.day} {w.end.strftime('%B %Y')}" if same_month
+              else f"{w.start.day} {w.start.strftime('%B')} to {w.end.day} {w.end.strftime('%B %Y')}")
 
-    sections = [
-        _sec_assets(d),
-        _sec_downtime_week(d),
-        _sec_downtime_month(d),
-        _sec_bales(d),
-        _sec_work_orders(d),
-        _sec_pm(d),
-        _sec_finance(d),
-        _sec_issues(d),
-        _sec_reliability(d),
-    ]
+    down_html, down_rows = _down_now(d)
+    week_html, wk = _sec_week(d)
+    month_html, mo = _sec_month(d)
 
-    body = "\n".join(sections)
+    # The opening paragraph: last week, then where things stand today
+    if wk["total"]:
+        dt, h = wk["top"]
+        lead = (f"Last week {_num_word(wk['count']).lower()} unplanned {_plural(wk['count'], 'stoppage', 'stoppages')} "
+                f"cost {_h(wk['total'])} production hours")
+        lead += f", {_h(h)} of them on {_name(d, dt.asset_id)}." if wk["count"] > 1 and h >= wk["total"] * 0.4 else "."
+    else:
+        lead = "Nothing stopped unplanned last week."
+    down = [r for r in down_rows if _v(r["asset"].status) == "out_of_service"]
+    if down:
+        longest = max(down, key=lambda r: r["days"] or -1)
+        now = (f"As of today {len(down)} {_plural(len(down), 'machine is', 'machines are')} down"
+               + (f". {longest['asset'].alias or longest['asset'].asset_id} has been stopped {longest['days']} {_plural(longest['days'], 'day', 'days')}." if longest["days"] else "."))
+    else:
+        now = "As of today every machine is running."
+    sub = f"{d['m_s'].strftime('%B')} so far: {_h(mo['total'])} h lost, availability {mo['avail']:.1f}%."
 
-    return print_page_shell(
-        title=f"Weekly Maintenance Report – {week.label()}",
-        subtitle="Weekly Report",
-        header_title="Weekly Maintenance Report",
-        header_meta=(
-            f'<p>Generated {today.strftime("%A, %d %B %Y")}</p>'
-            f'<div class="period">Period: {week.label()}</div>'
-        ),
-        body=body,
-    )
+    down_section = _section("Down now", down_html, "") if down_rows else _section("Down now", "", "Every machine is running.")
+
+    body = "".join([
+        down_section, week_html, month_html, _sec_work(d), _sec_pm(d), _sec_issues(d), _sec_spend(d),
+    ])
+    title = f"Weekly maintenance report, {period}"
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{_e(title)}</title><style>{_CSS}</style></head>
+<body>
+<div class="toolbar"><button type="button" onclick="window.close()">Close</button><button type="button" class="primary" onclick="window.print()">Print or save as PDF</button></div>
+<main class="page">
+  <p class="kicker">Weekly maintenance report</p>
+  <h1>{_e(period)}</h1>
+  <p class="meta">Prepared {today.strftime('%A')} {today.day} {today.strftime('%B %Y')}. Machine status is as of that day.</p>
+  <div class="headline"><p class="big">{_e(lead)} {_e(now)}</p><p>{_e(sub)}</p></div>
+  {body}
+  <footer>Downtime counts production hours: 8 a day, or 16 at two-shift sites, excluding holidays. Figures match the dashboard and the reports page.</footer>
+</main>
+</body></html>"""
