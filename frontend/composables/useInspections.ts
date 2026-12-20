@@ -19,12 +19,14 @@ export function useInspections() {
   const removeTemplate = (id: number) => del(`/inspection-templates/${id}`)
 
   // Template Items
+  const getAllItems = () => get<InspectionTemplateItem[]>("/inspection-template-items")
   const getItemsByTemplate = (templateId: number) => get<InspectionTemplateItem[]>(`/inspection-template-items/template/${templateId}`)
   const createItem = (data: InspectionTemplateItem) => post<InspectionTemplateItem>("/inspection-template-items", data)
   const updateItem = (id: number, data: InspectionTemplateItem) => put<InspectionTemplateItem>(`/inspection-template-items/${id}`, data)
   const removeItem = (id: number) => del(`/inspection-template-items/${id}`)
 
   // Results
+  const getAllResults = () => get<InspectionResult[]>("/inspection-results")
   const getResultsByInspection = (inspectionId: number) => get<InspectionResult[]>(`/inspection-results/inspection/${inspectionId}`)
   const createResult = (data: InspectionResult) => post<InspectionResult>("/inspection-results", data)
   const updateResult = (id: number, data: InspectionResult) => put<InspectionResult>(`/inspection-results/${id}`, data)
@@ -33,7 +35,7 @@ export function useInspections() {
   return {
     getAll, getOne, getByAsset, create, update, remove,
     getTemplates, getTemplate, createTemplate, updateTemplate, removeTemplate,
-    getItemsByTemplate, createItem, updateItem, removeItem,
-    getResultsByInspection, createResult, updateResult, removeResult,
+    getAllItems, getItemsByTemplate, createItem, updateItem, removeItem,
+    getAllResults, getResultsByInspection, createResult, updateResult, removeResult,
   }
 }

@@ -1,560 +1,417 @@
 <script setup lang="ts">
-import type { Inspection, InspectionResult, InspectionTemplateItem } from "~/types"
+import type { Asset, Inspection, InspectionTemplate, WorkOrder } from "~/types"
+import type { InspOutcome } from "~/composables/useInspectionMeta"
 
-const { isAdmin } = useAuth()
-const { getAll, getOne, create, update, remove, getTemplates, getItemsByTemplate, getResultsByInspection, createResult, updateResult } = useInspections()
+const route = useRoute()
+const router = useRouter()
+const { getAll, getTemplates, getAllItems, getAllResults, updateResult } = useInspections()
 const { getAll: getAssets } = useAssets()
+const { getAll: getLocations } = useLocations()
+const { getAll: getWorkOrders } = useWorkOrders()
 
-const { data: inspections, refresh } = await useAsyncData("inspections", () => getAll())
-const { data: templates } = await useAsyncData("insp-templates", () => getTemplates())
-const { data: assets } = await useAsyncData("assets-select", () => getAssets())
+const [{ data: inspections, refresh }, { data: templates }, { data: allItems }, { data: allResults, refresh: refreshResults }, { data: assets }, { data: locations }, { data: workOrders, refresh: refreshWos }] = await Promise.all([
+  useAsyncData("inspections", () => getAll()),
+  useAsyncData("insp-templates", () => getTemplates()),
+  useAsyncData("insp-items", () => getAllItems()),
+  useAsyncData("insp-results", () => getAllResults()),
+  useAsyncData("assets", () => getAssets()),
+  useAsyncData("locations-select", () => getLocations()),
+  useAsyncData("work-orders", () => getWorkOrders().catch(() => [] as WorkOrder[])),
+])
 
-const resultColors: Record<string, string> = { pass: "success", fail: "error", na: "neutral" }
+// ── Lookups ────────────────────────────────────────────────────
+const assetById = computed(() => new Map((assets.value ?? []).map((a) => [a.asset_id, a])))
+const siteName = computed(() => new Map((locations.value ?? []).map((l) => [l.location_id, l.name])))
+const templateById = computed(() => new Map((templates.value ?? []).map((t) => [t.id, t])))
+const woById = computed(() => new Map((workOrders.value ?? []).map((w) => [w.work_order_id, w])))
+const idx = computed(() => inspBuildIndex(allItems.value ?? [], allResults.value ?? []))
+const machine = (id?: string) => { const a = assetById.value.get(id ?? ""); return a ? a.alias || a.asset_id : id || "No machine" }
+const site = (id?: string) => { const a = assetById.value.get(id ?? ""); return a?.location_id != null ? siteName.value.get(a.location_id) : undefined }
+const machineAndSite = (id?: string) => {
+  const a = assetById.value.get(id ?? "")
+  const s = site(id)
+  if (!a) return machine(id)
+  // Machines without an alias read better as their kind and site: "Bobcat, Naggo Head"
+  if (!a.alias) {
+    const kind = String(a.category ?? "machine")
+    return `${kind.charAt(0).toUpperCase()}${kind.slice(1)} ${a.asset_id}${s ? `, ${s}` : ""}`
+  }
+  return `${a.alias}${s ? `, ${s}` : ""}`
+}
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
+const today = woToday()
+const todayIso = woTodayIso()
+const ageDays = (iso?: string) => { const d = woParseDay(iso); return d ? woDaysBetween(d, today) : 0 }
+const shortDate = (d?: string) => woShortDate(d, !!d && d.slice(0, 4) !== todayIso.slice(0, 4))
+const stamp = (i: Inspection) => `${i.inspection_date}${i.inspection_time ?? ""}`
+const isDown = (a?: Asset) => a?.status === "out_of_service"
 
-function fmtDate(v?: string | null) {
-  if (!v) return "—"
-  const [y, m, d] = v.slice(0, 10).split("-").map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString()
+// ── View (kept in the address: ?view=history) ──────────────────
+type View = "machines" | "history"
+const view = ref<View>(route.query.view === "history" ? "history" : "machines")
+watch(view, (v) => router.replace({ query: { ...route.query, view: v === "history" ? "history" : undefined } }))
+const tabBase = "cursor-pointer border-b-2 px-0.5 pb-2 pt-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan"
+
+// ── Machines on a checklist: the machine and checklist pairs that have been used ──
+interface Track { key: string; assetId: string; template: InspectionTemplate; last: Inspection; age: number; overdue: boolean; checkedToday: boolean }
+const tracks = computed<Track[]>(() => {
+  const m = new Map<string, Inspection>()
+  for (const i of inspections.value ?? []) {
+    if (!i.asset_id || i.template_id == null || !i.submitted) continue
+    const k = `${i.asset_id}|${i.template_id}`
+    const cur = m.get(k)
+    if (!cur || stamp(i) > stamp(cur)) m.set(k, i)
+  }
+  const out: Track[] = []
+  for (const [key, last] of m) {
+    const t = templateById.value.get(last.template_id)
+    const a = assetById.value.get(last.asset_id!)
+    if (!t || !t.active || (a && ["retired", "disposed"].includes(a.status as string))) continue
+    const age = ageDays(last.inspection_date)
+    out.push({ key, assetId: last.asset_id!, template: t, last, age, overdue: age > (INSP_GRACE_DAYS[t.frequency] ?? 8), checkedToday: last.inspection_date === todayIso })
+  }
+  return out
+})
+const overdue = computed(() => tracks.value.filter((t) => t.overdue).sort((a, b) => b.age - a.age))
+const latest = computed(() => tracks.value.filter((t) => !t.overdue).sort((a, b) => stamp(b.last).localeCompare(stamp(a.last))))
+
+// Machines that have a checklist for their kind but have never been inspected
+const neverChecked = computed(() => {
+  const tracked = new Set(tracks.value.map((t) => t.assetId))
+  const inspected = new Set((inspections.value ?? []).map((i) => i.asset_id))
+  return (assets.value ?? [])
+    .filter((a) => !["retired", "disposed"].includes(a.status as string) && !tracked.has(a.asset_id) && !inspected.has(a.asset_id))
+    .filter((a) => (templates.value ?? []).some((t) => t.active && t.asset_type === a.category))
+    .sort((a, b) => (site(a.asset_id) ?? "").localeCompare(site(b.asset_id) ?? "") || (a.alias || a.asset_id).localeCompare(b.alias || b.asset_id, undefined, { numeric: true }))
+})
+const showNever = ref(false)
+
+// ── Failing again and again ────────────────────────────────────
+interface Repeat { key: string; assetId: string; itemId: number; question: string; critical: boolean; fails: number; checks: number; lastFailResultId?: number; woId?: number }
+const repeats = computed<Repeat[]>(() => {
+  const since = new Date(today); since.setDate(since.getDate() - INSP_REPEAT_WINDOW_DAYS)
+  const sinceIso = `${since.getFullYear()}-${String(since.getMonth() + 1).padStart(2, "0")}-${String(since.getDate()).padStart(2, "0")}`
+  const recent = (inspections.value ?? []).filter((i) => i.submitted && i.asset_id && i.inspection_date >= sinceIso)
+    .sort((a, b) => stamp(a).localeCompare(stamp(b)))
+  const m = new Map<string, Repeat>()
+  for (const insp of recent) {
+    for (const r of idx.value.resultsByInspection.get(insp.id!) ?? []) {
+      const item = r.template_item_id != null ? idx.value.itemById.get(r.template_item_id) : undefined
+      if (!item || r.result === "na") continue
+      const k = `${insp.asset_id}|${item.id}`
+      if (!m.has(k)) m.set(k, { key: k, assetId: insp.asset_id!, itemId: item.id!, question: item.question, critical: item.is_critical, fails: 0, checks: 0 })
+      const rep = m.get(k)!
+      rep.checks++
+      if (r.result === "fail") { rep.fails++; rep.lastFailResultId = r.id }
+      if (r.work_order_id) rep.woId = r.work_order_id
+    }
+  }
+  const woOpen = (id?: number) => { const w = id ? woById.value.get(id) : undefined; return !!w && !WO_DONE.includes(w.status) }
+  return [...m.values()]
+    .filter((r) => r.fails >= INSP_REPEAT_MIN)
+    // A fixed problem stops repeating: drop it once its work order is done and it has passed since
+    .filter((r) => !(r.woId && !woOpen(r.woId) && r.fails < r.checks))
+    .sort((a, b) => Number(b.critical) - Number(a.critical) || b.fails - a.fails)
+})
+function repeatLine(r: Repeat) {
+  const bits = [`Failed ${r.fails} of ${r.checks} checks`]
+  if (r.critical) bits.push("Critical")
+  const w = r.woId ? woById.value.get(r.woId) : undefined
+  bits.push(w ? `WO ${r.woId}, ${(woStatusLabel[w.status] ?? w.status).toLowerCase()}` : "No work order")
+  return bits.join(". ")
 }
 
-const assetOptions = computed(() =>
-  [...(assets.value ?? [])]
-    .sort((a, b) => a.asset_id.localeCompare(b.asset_id))
-    .map((a) => ({ label: `${a.asset_id} — ${a.manufacturer}`, value: a.asset_id }))
-)
-const templateOptions = computed(() => (templates.value ?? []).map((t) => ({ label: t.name, value: t.id })))
-const templateMap = computed(() => {
-  const m: Record<number, string> = {}
-  for (const t of templates.value ?? []) if (t.id != null) m[t.id] = t.name
-  return m
+// ── Headline ───────────────────────────────────────────────────
+const headline = computed(() => {
+  const r = repeats.value[0]
+  if (r) {
+    const what = inspShortQuestion(r.question).toLowerCase()
+    const lead = `${machine(r.assetId)} failed “${what}” in ${r.fails} inspections this month.`
+    return r.woId ? lead : `${lead} No work order has been raised for it.`
+  }
+  if (overdue.value.length) {
+    const o = overdue.value[0]
+    return overdue.value.length === 1
+      ? `${machineAndSite(o.assetId)} hasn't had its ${inspTemplateLower(o.template)} in ${woSpan(o.age)}.`
+      : `${overdue.value.length} machines are overdue an inspection.`
+  }
+  return tracks.value.length ? "Every machine on a checklist is up to date." : "No inspections recorded yet."
 })
-const resultOptions = ["pass", "fail", "na"]
+const subline = computed(() => {
+  const parts: string[] = []
+  const todays = latest.value.filter((t) => t.checkedToday)
+  if (todays.length) {
+    const names = [...new Set(todays.map((t) => machine(t.assetId)))]
+    parts.push(names.length <= 3 ? `${names.join(" and ")} ${plural(names.length, "was", "were")} checked today.` : `${names.length} machines were checked today.`)
+  } else if (tracks.value.length) parts.push("Nothing has been checked today yet.")
+  if (repeats.value.length && overdue.value.length) {
+    const o = overdue.value
+    parts.push(o.length === 1
+      ? `${machineAndSite(o[0].assetId)} hasn't been checked since ${shortDate(o[0].last.inspection_date)}.`
+      : `${o.length} machines are overdue a check, the longest since ${shortDate(o[0].last.inspection_date)}.`)
+  }
+  return parts.join(" ")
+})
 
+// ── History, by day ────────────────────────────────────────────
 const search = ref("")
-const resultFilter = ref<string | null>(null)
-const resultOptions2 = [{ label: "All", value: null }, ...resultOptions.map((r) => ({ label: r, value: r }))]
-const dateFrom = ref("")
-const dateTo = ref("")
-const assetFilter = ref<string | null>(null)
-const assetFilterOptions = computed(() => [{ label: "All assets", value: null }, ...assetOptions.value])
-
-const filtered = computed(() =>
-  (inspections.value ?? []).filter((i) => {
-    const q = search.value.toLowerCase()
-    const matchSearch = !q || (i.asset_id ?? "").toLowerCase().includes(q) || i.inspection_no.toLowerCase().includes(q)
-    const matchResult = !resultFilter.value || i.overall_result === resultFilter.value
-    const matchAsset = !assetFilter.value || i.asset_id === assetFilter.value
-    const d = i.inspection_date?.slice(0, 10)
-    const matchDateFrom = !dateFrom.value || (!!d && d >= dateFrom.value)
-    const matchDateTo = !dateTo.value || (!!d && d <= dateTo.value)
-    return matchSearch && matchResult && matchAsset && matchDateFrom && matchDateTo
-  })
-)
-
-// ── Form modal ───────────────────────────────────────────────
-const showModal = ref(false)
-const isEditing = ref(false)
-const editId = ref<number | null>(null)
-const saving = ref(false)
-const formError = ref<string | null>(null)
-const activeTab = ref<"details" | "checklist" | "summary">("details")
-
-const defaultForm = (): Partial<Inspection> => ({
-  overall_result: "pass",
-  submitted: false,
-  inspection_date: new Date().toISOString().slice(0, 10),
+const machineFilter = ref<string | null>(null)
+const machineOptions = computed(() => {
+  const ids = [...new Set((inspections.value ?? []).map((i) => i.asset_id).filter(Boolean))] as string[]
+  return [{ label: "All machines", value: null as string | null }, ...ids.map((id) => ({ label: machine(id), value: id as string | null })).sort((a, b) => a.label.localeCompare(b.label))]
 })
-const form = ref<Partial<Inspection>>(defaultForm())
-
-// ── Checklist state ──────────────────────────────────────────
-const checklistItems = ref<InspectionTemplateItem[]>([])
-const checklistResults = ref<Record<number, { result: string; notes: string; id?: number }>>({})
-const loadingChecklist = ref(false)
-
-async function loadChecklist(templateId: number, inspectionId?: number) {
-  loadingChecklist.value = true
-  try {
-    const items = await getItemsByTemplate(templateId)
-    checklistItems.value = items ?? []
-    const results: Record<number, { result: string; notes: string; id?: number }> = {}
-    for (const item of items ?? []) {
-      if (item.id != null) results[item.id] = { result: "na", notes: "" }
-    }
-    if (inspectionId) {
-      const existing = await getResultsByInspection(inspectionId)
-      for (const r of existing ?? []) {
-        if (r.template_item_id != null) {
-          results[r.template_item_id] = { result: r.result, notes: r.notes ?? "", id: r.id }
-        }
-      }
-    }
-    checklistResults.value = results
-  } finally {
-    loadingChecklist.value = false
-  }
+const failed = (i: Inspection) => inspFailedItems(i.id, idx.value)
+/** The result the answers give (a critical failure fails it), not the one picked by hand on older records. */
+function outcomeOf(i: Inspection): InspOutcome {
+  const rs = idx.value.resultsByInspection.get(i.id!) ?? []
+  if (!rs.length) return i.overall_result === "fail" ? "fail" : i.overall_result === "na" ? "na" : "pass"
+  return inspOutcome(rs.map((r) => ({ result: r.result, critical: !!(r.template_item_id != null && idx.value.itemById.get(r.template_item_id)?.is_critical) })))
 }
-
-watch(() => form.value.template_id, (tid) => {
-  if (tid) loadChecklist(tid, editId.value ?? undefined)
-  else { checklistItems.value = []; checklistResults.value = {} }
+function tileOf(i: Inspection) {
+  if (!i.submitted) return "ring-1 ring-inset ring-ink-2"
+  const o = outcomeOf(i)
+  return o === "fail" ? "bg-down" : o === "pass_with_fails" ? "bg-attn" : o === "pass" ? "bg-run" : "ring-1 ring-inset ring-ink-2"
+}
+function matches(i: Inspection) {
+  if (machineFilter.value && i.asset_id !== machineFilter.value) return false
+  const q = search.value.trim().toLowerCase()
+  if (!q) return true
+  return [i.inspection_no, machine(i.asset_id), i.asset_id, site(i.asset_id), i.notes, templateById.value.get(i.template_id)?.name, ...failed(i).map((f) => f.question)]
+    .some((s) => (s ?? "").toLowerCase().includes(q))
+}
+const filtering = computed(() => !!search.value.trim() || !!machineFilter.value)
+function clearFilters() { search.value = ""; machineFilter.value = null }
+const DAYS_SHOWN = 14
+const showAllDays = ref(false)
+const days = computed(() => {
+  const m = new Map<string, Inspection[]>()
+  for (const i of inspections.value ?? []) {
+    if (!matches(i)) continue
+    const d = i.inspection_date
+    if (!m.has(d)) m.set(d, [])
+    m.get(d)!.push(i)
+  }
+  return [...m.entries()].sort(([a], [b]) => b.localeCompare(a))
+    .map(([d, list]) => ({ d, list: list.sort((a, b) => stamp(b).localeCompare(stamp(a))) }))
 })
+const shownDays = computed(() => (showAllDays.value || filtering.value ? days.value : days.value.slice(0, DAYS_SHOWN)))
+const dayLabel = (d: string) => (d === todayIso ? "Today" : ageDays(d) === 1 ? "Yesterday" : woParseDay(d)!.toLocaleDateString("default", { weekday: "long", month: "short", day: "numeric", ...(d.slice(0, 4) !== todayIso.slice(0, 4) ? { year: "numeric" } : {}) }))
+const drafts = computed(() => (inspections.value ?? []).filter((i) => !i.submitted))
 
-const checklistByCategory = computed(() => {
-  const groups: Record<string, InspectionTemplateItem[]> = {}
-  for (const item of checklistItems.value) {
-    const cat = item.category || "General"
-    if (!groups[cat]) groups[cat] = []
-    groups[cat].push(item)
+function resultLine(i: Inspection) {
+  const f = failed(i)
+  const tpl = inspTemplateLower(templateById.value.get(i.template_id))
+  const when = inspTime(i.inspection_time)
+  const lead = [tpl, when].filter(Boolean).join(", ")
+  if (!i.submitted) return { lead, text: "Draft, not submitted.", tone: "text-ink-2" }
+  if (f.length) {
+    const names = f.slice(0, 2).map((x) => inspShortQuestion(x.question).toLowerCase()).join(" and ")
+    const more = f.length > 2 ? ` and ${f.length - 2} more` : ""
+    const hard = outcomeOf(i) === "fail"
+    return { lead, text: `${hard ? "Failed" : "Passed, with items to fix"}: ${names}${more}.`, tone: hard ? "text-down" : "text-attn-ink" }
   }
-  return groups
+  if (outcomeOf(i) === "na") return { lead, text: "Marked N/A.", tone: "text-ink-2" }
+  return { lead, text: outcomeOf(i) === "fail" ? "Failed." : "Passed.", tone: "text-ink-2" }
+}
+function trackLine(t: Track) {
+  const r = resultLine(t.last)
+  const a = assetById.value.get(t.assetId)
+  const when = t.checkedToday ? `today${inspTime(t.last.inspection_time) ? ` ${inspTime(t.last.inspection_time)}` : ""}` : shortDate(t.last.inspection_date)
+  return { when, text: r.text.replace(/\.$/, "") + (isDown(a) ? ". Machine is down." : "."), tone: r.tone }
+}
+const trackTile = (t: Track) => tileOf(t.last)
+
+// ── Records ────────────────────────────────────────────────────
+const showInsp = ref(false)
+const inspMounted = ref(false)
+const inspId = ref<number | null>(null)
+const inspPrefill = ref<Partial<Inspection> | undefined>()
+function openInspection(id: number | null, prefill?: Partial<Inspection>) { inspId.value = id; inspPrefill.value = prefill; inspMounted.value = true; showInsp.value = true }
+function start(t?: { assetId: string; template: InspectionTemplate }) { openInspection(null, t ? { asset_id: t.assetId, template_id: t.template.id } : undefined) }
+async function onInspSaved() { await Promise.all([refresh(), refreshResults()]) }
+
+const showWo = ref(false)
+const woMounted = ref(false)
+const woId = ref<number | null>(null)
+const woPrefill = ref<Partial<WorkOrder> | undefined>()
+const linking = ref<Repeat | null>(null)
+const actionError = ref<string | null>(null)
+function openWo(id: number) { linking.value = null; woPrefill.value = undefined; woId.value = id; woMounted.value = true; showWo.value = true }
+/** A work order for a recurring failure, linked to its latest failed answer once it's saved. */
+function makeWorkOrder(r: Repeat) {
+  linking.value = r
+  woId.value = null
+  woPrefill.value = {
+    asset_id: r.assetId,
+    description: `${inspShortQuestion(r.question)}: failing inspections`,
+    notes: `Failed ${r.fails} of the last ${r.checks} inspection checks.`,
+    priority: r.critical ? "High" : "Medium",
+    typ: "corrective",
+    planned: false,
+  }
+  woMounted.value = true
+  showWo.value = true
+}
+async function onWoSaved(w: WorkOrder) {
+  const r = linking.value
+  linking.value = null
+  const res = r?.lastFailResultId != null ? (allResults.value ?? []).find((x) => x.id === r.lastFailResultId) : undefined
+  if (res?.id && w.work_order_id) {
+    try { await updateResult(res.id, { ...res, work_order_id: w.work_order_id }) }
+    catch { actionError.value = `Work order ${w.work_order_id} was made, but it couldn't be linked to the failed check. Open the inspection to link it.` }
+  }
+  await Promise.all([refreshResults(), refreshWos()])
+}
+
+// /inspections?open=12 opens that inspection; ?new=1 starts one (with &asset=ID to pick the machine).
+onMounted(() => {
+  const q = route.query
+  if (Number(q.open)) openInspection(Number(q.open))
+  else if (q.new) openInspection(null, q.asset ? { asset_id: String(q.asset) } : undefined)
+  if (q.open || q.new) router.replace({ query: { ...q, open: undefined, new: undefined, asset: undefined } })
 })
-
-const summaryStats = computed(() => {
-  const vals = Object.values(checklistResults.value)
-  return {
-    pass: vals.filter(r => r.result === "pass").length,
-    fail: vals.filter(r => r.result === "fail").length,
-    na:   vals.filter(r => r.result === "na").length,
-    total: vals.length,
-  }
-})
-
-const failedItems = computed(() =>
-  checklistItems.value.filter(item => item.id != null && checklistResults.value[item.id!]?.result === "fail")
-)
-
-function openCreate() {
-  form.value = defaultForm()
-  isEditing.value = false
-  editId.value = null
-  formError.value = null
-  activeTab.value = "details"
-  checklistItems.value = []
-  checklistResults.value = {}
-  showModal.value = true
-}
-
-async function openEdit(id: number) {
-  const insp = await getOne(id)
-  form.value = { ...insp }
-  isEditing.value = true
-  editId.value = id
-  formError.value = null
-  activeTab.value = "details"
-  checklistItems.value = []
-  checklistResults.value = {}
-  if (insp.template_id) await loadChecklist(insp.template_id, id)
-  showModal.value = true
-}
-
-async function save() {
-  saving.value = true
-  formError.value = null
-  try {
-    let inspId: number
-    if (isEditing.value && editId.value) {
-      await update(editId.value, form.value as Inspection)
-      inspId = editId.value
-    } else {
-      const created = await create(form.value as Inspection)
-      inspId = created.id!
-    }
-    for (const [itemId, res] of Object.entries(checklistResults.value)) {
-      const payload: InspectionResult = {
-        inspection_id: inspId,
-        template_item_id: Number(itemId),
-        result: res.result as any,
-        notes: res.notes || undefined,
-      }
-      if (res.id) await updateResult(res.id, payload)
-      else await createResult(payload)
-    }
-    await refresh()
-    showModal.value = false
-  } catch (e: unknown) {
-    formError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    saving.value = false
-  }
-}
-
-// ── Print checklist ───────────────────────────────────────────
-function printChecklist() {
-  const insp = form.value
-  const items = checklistItems.value
-  const results = checklistResults.value
-
-  const groups = checklistByCategory.value
-  let rows = ""
-  let rowNum = 1
-  for (const [cat, catItems] of Object.entries(groups)) {
-    rows += `<tr><td colspan="5" style="background:#eff6ff;color:#1d4ed8;font-weight:bold;padding:6px 10px;font-size:11px;letter-spacing:.05em;text-transform:uppercase">${cat}</td></tr>`
-    for (const item of catItems) {
-      const tickBox = `<span style="display:inline-block;width:11px;height:11px;border:1.5px solid #475569;border-radius:2px;vertical-align:middle;margin-right:3px"></span>`
-      rows += `<tr>
-        <td style="padding:6px 10px;border-bottom:1px solid #e2e8f0;color:#64748b">${rowNum++}</td>
-        <td style="padding:6px 10px;border-bottom:1px solid #e2e8f0">${item.question}${item.is_critical ? ' <span style="color:#dc2626;font-weight:bold" title="Critical">*</span>' : ""}</td>
-        <td style="padding:6px 10px;border-bottom:1px solid #e2e8f0;text-align:center">${item.is_critical ? '<span style="color:#dc2626;font-size:10px;font-weight:bold">YES</span>' : "—"}</td>
-        <td style="padding:6px 10px;border-bottom:1px solid #e2e8f0">
-          <span style="display:inline-flex;gap:10px;font-size:10px;align-items:center">
-            <span>${tickBox} Pass</span>
-            <span>${tickBox} Fail</span>
-            <span>${tickBox} N/A</span>
-          </span>
-        </td>
-        <td style="padding:6px 10px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:10px">${item.notes || ""}</td>
-      </tr>`
-    }
-  }
-
-  const html = `<!DOCTYPE html><html><head><title>Inspection Checklist – ${insp.inspection_no ?? ""}</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { font-family: Arial, sans-serif; font-size: 12px; color: #1e293b; margin: 24px; }
-    h1 { color: #2563eb; font-size: 18px; margin: 0 0 4px; }
-    .meta { display: flex; gap: 24px; color: #64748b; font-size: 11px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 2px solid #e2e8f0; }
-    .meta b { color: #1e293b; }
-    table { width: 100%; border-collapse: collapse; }
-    thead tr { background: #2563eb; }
-    thead th { color: white; padding: 7px 10px; text-align: left; font-size: 11px; }
-    tbody tr:nth-child(even) { background: #f8fafc; }
-    .result-options { display: flex; gap: 10px; align-items: center; font-size: 10px; }
-    .result-options span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
-    .tick-box { display: inline-block; width: 11px; height: 11px; border: 1.5px solid #475569; border-radius: 2px; flex-shrink: 0; }
-    .footer { margin-top: 20px; padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; display: flex; gap: 20px; align-items: center; }
-    .sig-block { margin-top: 28px; display: flex; gap: 40px; }
-    .sig-line { flex: 1; border-top: 1px solid #94a3b8; padding-top: 4px; font-size: 10px; color: #94a3b8; }
-    .stamp { color: #94a3b8; font-size: 10px; margin-top: 8px; }
-    @media print { body { margin: 12px; } }
-  </style></head><body>
-  <h1>Inspection Checklist</h1>
-  <div class="meta">
-    <div>Inspection No: <b>${insp.inspection_no ?? "—"}</b></div>
-    <div>Asset: <b>${insp.asset_id ?? "—"}</b></div>
-    <div>Date: <b>${insp.inspection_date ?? "—"}</b></div>
-    <div>Status: <b>${insp.submitted ? "Submitted" : "Draft"}</b></div>
-  </div>
-  <table>
-    <thead><tr><th style="width:36px">#</th><th>Inspection Item</th><th style="width:72px;text-align:center">Critical</th><th style="width:150px">Result</th><th>Notes</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>
-  <div class="footer">
-    <div style="color:#64748b;font-size:11px">Overall Result: &nbsp;
-      <span style="display:inline-flex;gap:14px;font-size:11px">
-        <span><span style="display:inline-block;width:12px;height:12px;border:1.5px solid #475569;border-radius:2px;vertical-align:middle;margin-right:3px"></span> Pass</span>
-        <span><span style="display:inline-block;width:12px;height:12px;border:1.5px solid #475569;border-radius:2px;vertical-align:middle;margin-right:3px"></span> Fail</span>
-        <span><span style="display:inline-block;width:12px;height:12px;border:1.5px solid #475569;border-radius:2px;vertical-align:middle;margin-right:3px"></span> N/A</span>
-      </span>
-    </div>
-  </div>
-  <div class="sig-block">
-    <div class="sig-line">Inspected by</div>
-    <div class="sig-line">Signature</div>
-    <div class="sig-line">Date</div>
-  </div>
-  ${insp.notes ? `<div style="margin-top:12px;font-size:11px;color:#64748b"><b>Notes:</b> ${insp.notes}</div>` : ""}
-  <div class="stamp">Generated ${new Date().toLocaleString()}</div>
-  </body></html>`
-
-  const win = window.open("", "_blank", "width=860,height=700")
-  if (win) {
-    win.document.write(html)
-    win.document.close()
-    win.focus()
-    setTimeout(() => win.print(), 400)
-  }
-}
-
-// ── Delete modal ─────────────────────────────────────────────
-const deleteTarget = ref<Inspection | null>(null)
-const deleting = ref(false)
-const showDeleteModal = computed({ get: () => !!deleteTarget.value, set: (v) => { if (!v) deleteTarget.value = null } })
-
-async function confirmDelete() {
-  if (!deleteTarget.value?.id) return
-  deleting.value = true
-  try {
-    await remove(deleteTarget.value.id)
-    await refresh()
-    deleteTarget.value = null
-  } finally {
-    deleting.value = false
-  }
-}
 </script>
 
 <template>
-  <div class="flex min-h-full flex-col gap-4">
-    <UCard :ui="{ root: 'flex flex-col flex-1 min-h-0', body: 'flex flex-col flex-1 min-h-0 p-0' }">
-      <template #header>
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-3">
-            <UInput v-model="search" placeholder="Search by asset or inspection no..." leading-icon="i-heroicons-magnifying-glass" class="max-w-xs" />
-            <USelect v-model="assetFilter" :items="assetFilterOptions" placeholder="Filter by asset" searchable searchable-placeholder="Type asset ID…" class="w-52" />
-            <USelect v-model="resultFilter" :items="resultOptions2" placeholder="Filter by result" class="w-40" />
-            <div class="flex items-center gap-1.5">
-              <UInput v-model="dateFrom" type="date" class="w-36" />
-              <span class="text-xs text-slate-400 dark:text-slate-500">to</span>
-              <UInput v-model="dateTo" type="date" class="w-36" />
-              <UButton
-                v-if="dateFrom || dateTo"
-                variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral"
-                title="Clear date filter"
-                @click="dateFrom = ''; dateTo = ''"
-              />
-            </div>
-          </div>
-          <UButton leading-icon="i-heroicons-plus" @click="openCreate" class="!bg-blue-700 hover:!bg-blue-800">New Inspection</UButton>
-        </div>
-      </template>
+  <div class="mx-auto w-full max-w-5xl text-ink">
 
-      <!-- Inspection card list -->
-      <div class="overflow-auto h-full p-4 space-y-2">
-        <div v-if="filtered.length === 0" class="py-12 text-center text-sm text-gray-400 dark:text-slate-500">
-          No inspections found.
-        </div>
-        <div
-          v-for="insp in filtered"
-          :key="insp.id"
-          class="flex cursor-pointer items-start gap-4 rounded-lg px-5 py-4 ring-1 ring-gray-200 dark:ring-slate-700 hover:bg-blue-50/40 dark:hover:bg-blue-500/10 transition-colors border-l-4"
-          :class="insp.overall_result === 'fail' ? 'border-l-red-400' : 'border-l-transparent'"
-          @click="openEdit(insp.id)"
-        >
-          <!-- Left icon -->
-          <div class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 dark:bg-slate-800">
-            <UIcon name="i-heroicons-magnifying-glass" class="h-4 w-4 text-gray-400 dark:text-slate-500" />
-          </div>
-
-          <!-- Main content -->
-          <div class="min-w-0 flex-1">
-            <!-- Title -->
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ insp.inspection_no }}</span>
-            </div>
-            <!-- Asset -->
-            <p class="mt-0.5 text-xs text-gray-500 dark:text-slate-400">Asset: {{ insp.asset_id ?? "—" }}</p>
-            <!-- Meta row -->
-            <div class="mt-1.5 flex flex-wrap items-center gap-2">
-              <span
-                v-if="insp.template_id && templateMap[insp.template_id]"
-                class="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-600"
-              >
-                <UIcon name="i-heroicons-clipboard-document-check" class="h-3 w-3" />
-                {{ templateMap[insp.template_id] }}
-              </span>
-              <span class="flex items-center gap-1 text-[11px] text-gray-400 dark:text-slate-500">
-                <UIcon name="i-heroicons-calendar" class="h-3 w-3" />
-                {{ fmtDate(insp.inspection_date) }}
-              </span>
-            </div>
-          </div>
-
-          <!-- Right side -->
-          <div class="shrink-0 flex flex-col items-end gap-2">
-            <UBadge :color="resultColors[insp.overall_result] ?? 'neutral'" variant="solid" size="md" class="capitalize font-semibold">{{ insp.overall_result }}</UBadge>
-            <UBadge :color="insp.submitted ? 'success' : 'neutral'" variant="solid" size="md" class="font-semibold">{{ insp.submitted ? "Submitted" : "Draft" }}</UBadge>
-            <UButton v-if="isAdmin" variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click.stop="deleteTarget = insp" />
-          </div>
-        </div>
+    <!-- Headline -->
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div class="max-w-3xl">
+        <h1 class="font-display text-2xl font-semibold leading-tight sm:text-[1.75rem]">{{ headline }}</h1>
+        <p v-if="subline" class="mt-0.5 text-sm text-ink-2">{{ subline }}</p>
       </div>
-    </UCard>
+      <UButton icon="i-heroicons-plus" @click="start()">Start an inspection</UButton>
+    </div>
 
-    <!-- Inspection Modal -->
-    <UModal v-model:open="showModal">
-      <template #content>
-        <div class="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl bg-white shadow-xl dark:bg-slate-900">
+    <div class="mb-3 flex gap-5 border-b border-rule" role="tablist" aria-label="View">
+      <button
+        v-for="t in [{ v: 'machines', l: 'Machines' }, { v: 'history', l: 'History' }]" :key="t.v"
+        type="button" role="tab" :aria-selected="view === t.v"
+        :class="[tabBase, view === t.v ? 'border-ink text-ink' : 'border-transparent text-ink-2 hover:text-ink']"
+        @click="view = t.v as View"
+      >{{ t.l }}</button>
+    </div>
 
-          <!-- Header -->
-          <div class="flex shrink-0 items-center gap-4 border-b border-slate-100 dark:border-slate-800 px-6 py-4">
-            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 dark:bg-blue-500/10">
-              <UIcon name="i-heroicons-magnifying-glass" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
+    <p v-if="actionError" class="mb-3 rounded-[4px] bg-down/10 px-3 py-2 text-sm text-down" role="alert">{{ actionError }}</p>
+
+    <!-- Machines -->
+    <div v-if="view === 'machines'" class="rounded-md bg-panel">
+      <section v-if="repeats.length" aria-labelledby="insp-repeat">
+        <h2 id="insp-repeat" class="px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2">Failing again and again, last {{ INSP_REPEAT_WINDOW_DAYS }} days</h2>
+        <ul>
+          <li v-for="r in repeats" :key="r.key" class="flex flex-col gap-2 border-t border-rule px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3">
+            <div class="flex min-w-0 flex-1 items-start gap-3">
+              <span class="mt-1.5 h-3 w-3 shrink-0 rounded-[2px]" :class="r.woId ? 'ring-1 ring-inset ring-ink-2' : r.critical ? 'bg-down' : 'bg-attn'" aria-hidden="true" />
+              <span class="min-w-0">
+                <span class="block text-[14px]"><span class="font-medium">{{ inspShortQuestion(r.question) }}</span> <span class="text-ink-2">on {{ machine(r.assetId) }}</span></span>
+                <span class="block text-[13px] text-ink-2">{{ repeatLine(r) }}.</span>
+              </span>
             </div>
-            <div class="flex-1">
-              <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ isEditing ? "Edit Inspection" : "New Inspection" }}</h3>
-              <p class="text-xs text-slate-500 dark:text-slate-400">{{ form.inspection_no || "—" }} {{ form.asset_id ? `· ${form.asset_id}` : "" }}</p>
+            <div class="shrink-0 pl-6 sm:pl-0">
+              <UButton v-if="r.woId" size="sm" variant="ghost" color="neutral" @click="openWo(r.woId)">Open WO {{ r.woId }}</UButton>
+              <UButton v-else size="sm" variant="outline" color="neutral" @click="makeWorkOrder(r)">Make work order</UButton>
             </div>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showModal = false" />
-          </div>
+          </li>
+        </ul>
+      </section>
 
-          <!-- Tabs -->
-          <div class="shrink-0 border-b border-slate-100 dark:border-slate-800 px-6">
-            <div class="flex gap-1">
-              <button
-                v-for="tab in [{ id: 'details', label: 'Inspection Details', icon: 'i-heroicons-clipboard-document' }, { id: 'checklist', label: 'Checklist', icon: 'i-heroicons-check-circle' }, { id: 'summary', label: 'Summary', icon: 'i-heroicons-chart-bar' }]"
-                :key="tab.id"
-                class="flex items-center gap-1.5 border-b-2 px-3 py-3 text-xs font-medium transition-colors"
-                :class="activeTab === tab.id ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'"
-                @click="activeTab = tab.id as any"
-              >
-                <UIcon :name="tab.icon" class="h-3.5 w-3.5" />
-                {{ tab.label }}
-                <span v-if="tab.id === 'checklist' && checklistItems.length" class="ml-1 rounded-full bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-500 dark:text-slate-400">{{ checklistItems.length }}</span>
+      <section v-if="overdue.length" :class="repeats.length ? 'border-t border-rule' : ''" aria-labelledby="insp-due">
+        <h2 id="insp-due" class="px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2">Overdue a check, {{ overdue.length }}</h2>
+        <ul>
+          <li v-for="t in overdue" :key="t.key" class="flex items-center gap-3 border-t border-rule px-3 py-2.5">
+            <span class="h-3 w-3 shrink-0 self-start rounded-[2px] bg-attn mt-1.5" aria-hidden="true" />
+            <button type="button" class="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan" @click="openInspection(t.last.id!)">
+              <span class="block text-[14px]"><span class="font-medium">{{ machineAndSite(t.assetId) }}</span> <span class="text-ink-2">{{ inspTemplateLower(t.template) }}</span></span>
+              <span class="block text-[13px] text-attn-ink">Last checked {{ shortDate(t.last.inspection_date) }}, {{ woSpan(t.age) }} ago</span>
+            </button>
+            <UButton size="sm" variant="outline" color="neutral" class="shrink-0" @click="start(t)">Start</UButton>
+          </li>
+        </ul>
+      </section>
+
+      <section :class="repeats.length || overdue.length ? 'border-t border-rule' : ''" aria-labelledby="insp-latest">
+        <h2 id="insp-latest" class="px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2">Latest check on each machine</h2>
+        <ul v-if="latest.length">
+          <li v-for="t in latest" :key="t.key" class="flex items-center gap-3 border-t border-rule px-3 py-2">
+            <button type="button" class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan" @click="openInspection(t.last.id!)">
+              <span class="mt-1.5 h-3 w-3 shrink-0 rounded-[2px]" :class="trackTile(t)" aria-hidden="true" />
+              <span class="min-w-0">
+                <span class="block text-[14px]"><span class="font-medium">{{ machineAndSite(t.assetId) }}</span> <span class="text-ink-2">{{ inspTemplateLower(t.template) }}, {{ trackLine(t).when }}</span></span>
+                <span class="block text-[13px]" :class="trackLine(t).tone">{{ trackLine(t).text }}</span>
+              </span>
+            </button>
+            <UButton v-if="!t.checkedToday" size="sm" variant="ghost" color="neutral" class="shrink-0" @click="start(t)">Start</UButton>
+          </li>
+        </ul>
+        <p v-else class="border-t border-rule px-4 py-8 text-center text-sm text-ink-2">No machine has been inspected recently. Start an inspection to put one on a checklist.</p>
+      </section>
+
+      <section v-if="neverChecked.length" class="border-t border-rule" aria-labelledby="insp-never">
+        <h2 id="insp-never">
+          <button
+            type="button" :aria-expanded="showNever"
+            class="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-left text-[13px] text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+            @click="showNever = !showNever"
+          >
+            <span>Never inspected, {{ neverChecked.length }} machines with a checklist for their kind</span>
+            <UIcon :name="showNever ? 'i-heroicons-chevron-up' : 'i-heroicons-chevron-down'" class="h-4 w-4" aria-hidden="true" />
+          </button>
+        </h2>
+        <ul v-if="showNever">
+          <li v-for="a in neverChecked" :key="a.asset_id" class="flex items-center gap-3 border-t border-rule px-3 py-1.5 text-[13px]">
+            <span class="min-w-0 flex-1 truncate"><span class="text-ink">{{ a.alias || a.asset_id }}</span><span class="text-ink-2">, {{ site(a.asset_id) ?? "no site" }}</span></span>
+            <button type="button" class="shrink-0 cursor-pointer text-plan hover:underline" @click="openInspection(null, { asset_id: a.asset_id })">Start</button>
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- History -->
+    <div v-else>
+      <div class="mb-3 grid grid-cols-1 gap-2 sm:flex">
+        <UInput v-model="search" placeholder="Search machine, checklist, failed item or notes" leading-icon="i-heroicons-magnifying-glass" aria-label="Search inspections" class="sm:min-w-64 sm:flex-1" />
+        <USelectMenu v-model="machineFilter" :items="machineOptions" value-key="value" aria-label="Machine" class="sm:w-56" />
+      </div>
+      <p v-if="drafts.length && !filtering" class="mb-3 text-sm text-ink-2">
+        {{ drafts.length }} {{ plural(drafts.length, "inspection is", "inspections are") }} still a draft:
+        <template v-for="(d, n) in drafts" :key="d.id"><button type="button" class="cursor-pointer text-plan hover:underline" @click="openInspection(d.id!)">{{ machine(d.asset_id) }}, {{ shortDate(d.inspection_date) }}</button>{{ n < drafts.length - 1 ? "; " : "." }}</template>
+      </p>
+      <div class="rounded-md bg-panel">
+        <section v-for="(g, n) in shownDays" :key="g.d" :class="n ? 'border-t border-rule' : ''" :aria-labelledby="`insp-day-${g.d}`">
+          <h2 :id="`insp-day-${g.d}`" class="px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2"><span class="font-display text-[15px] font-semibold text-ink">{{ dayLabel(g.d) }}</span>, {{ g.list.length }} {{ plural(g.list.length, "inspection", "inspections") }}</h2>
+          <ul>
+            <li v-for="i in g.list" :key="i.id" class="border-t border-rule">
+              <button type="button" class="flex w-full cursor-pointer items-start gap-3 px-3 py-2 text-left hover:bg-ground/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan" @click="openInspection(i.id!)">
+                <span class="mt-1.5 h-3 w-3 shrink-0 rounded-[2px]" :class="tileOf(i)" aria-hidden="true" />
+                <span class="min-w-0 flex-1">
+                  <span class="block text-[14px]"><span class="font-medium">{{ machine(i.asset_id) }}</span> <span class="text-ink-2">{{ resultLine(i).lead }}</span></span>
+                  <span class="block text-[13px]" :class="resultLine(i).tone">{{ resultLine(i).text }}<span v-if="i.notes" class="ml-1 text-ink-2">{{ i.notes }}</span></span>
+                </span>
               </button>
-            </div>
-          </div>
-
-          <!-- Tab content -->
-          <div class="flex-1 overflow-y-auto px-6 py-5">
-
-            <!-- Details tab -->
-            <div v-if="activeTab === 'details'" class="grid grid-cols-2 gap-x-5 gap-y-4">
-              <UFormField label="Inspection No" class="col-span-2">
-                <UInput
-                  :model-value="isEditing ? form.inspection_no : 'Auto-generated on save'"
-                  disabled
-                  class="w-full"
-                />
-              </UFormField>
-              <UFormField label="Asset">
-                <USelect v-model="form.asset_id" :items="assetOptions" placeholder="Select asset" class="w-full" />
-              </UFormField>
-              <UFormField label="Template">
-                <USelect v-model="form.template_id" :items="templateOptions" placeholder="Select template" class="w-full" />
-              </UFormField>
-              <UFormField label="Inspection Date" required>
-                <UInput v-model="form.inspection_date" type="date" class="w-full" />
-              </UFormField>
-              <UFormField label="Inspection Time">
-                <UInput v-model="form.inspection_time" type="time" class="w-full" />
-              </UFormField>
-            </div>
-
-            <!-- Checklist tab -->
-            <div v-else-if="activeTab === 'checklist'">
-              <div v-if="!form.template_id" class="flex flex-col items-center justify-center py-12 text-slate-400 dark:text-slate-500">
-                <UIcon name="i-heroicons-clipboard-document" class="mb-2 h-10 w-10 opacity-30" />
-                <p class="text-sm">Select a template on the Details tab to load checklist items.</p>
-              </div>
-              <div v-else-if="loadingChecklist" class="flex items-center justify-center py-12 text-slate-400 dark:text-slate-500">
-                <UIcon name="i-heroicons-arrow-path" class="mr-2 h-5 w-5 animate-spin" /> Loading checklist…
-              </div>
-              <div v-else-if="!checklistItems.length" class="flex flex-col items-center justify-center py-12 text-slate-400 dark:text-slate-500">
-                <p class="text-sm">No items found for this template.</p>
-              </div>
-              <div v-else class="space-y-6">
-                <div v-for="(items, category) in checklistByCategory" :key="category">
-                  <h4 class="mb-2 text-[10px] font-semibold uppercase tracking-wider text-blue-600">{{ category }}</h4>
-                  <div class="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
-                    <table class="w-full text-xs">
-                      <thead>
-                        <tr class="bg-slate-50 dark:bg-slate-800 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          <th class="px-3 py-2 w-8">#</th>
-                          <th class="px-3 py-2">Item</th>
-                          <th class="px-3 py-2 w-24 text-center">Result</th>
-                          <th class="px-3 py-2">Notes</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="(item, idx) in items" :key="item.id" class="border-t border-slate-100 dark:border-slate-800">
-                          <td class="px-3 py-2 text-slate-400 dark:text-slate-500">{{ idx + 1 }}</td>
-                          <td class="px-3 py-2">
-                            <span :class="item.is_critical ? 'font-semibold text-slate-800 dark:text-slate-100' : 'text-slate-700 dark:text-slate-300'">{{ item.question }}</span>
-                            <span v-if="item.is_critical" class="ml-1 text-red-500 text-[10px] font-bold" title="Critical">★</span>
-                          </td>
-                          <td class="px-3 py-2">
-                            <USelect
-                              v-if="item.id != null"
-                              v-model="checklistResults[item.id!].result"
-                              :items="resultOptions"
-                              size="xs"
-                              class="w-full"
-                            />
-                          </td>
-                          <td class="px-3 py-2">
-                            <UInput
-                              v-if="item.id != null"
-                              v-model="checklistResults[item.id!].notes"
-                              placeholder="Notes…"
-                              size="xs"
-                              class="w-full"
-                            />
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Summary tab -->
-            <div v-else-if="activeTab === 'summary'" class="space-y-5">
-              <!-- Stats -->
-              <div v-if="checklistItems.length" class="grid grid-cols-3 gap-3">
-                <div class="rounded-lg bg-green-50 px-4 py-3 text-center ring-1 ring-green-200 dark:bg-green-500/10 dark:ring-green-500/30">
-                  <p class="text-2xl font-bold text-green-600 dark:text-green-400">{{ summaryStats.pass }}</p>
-                  <p class="text-xs text-green-700 dark:text-green-400">Pass</p>
-                </div>
-                <div class="rounded-lg bg-red-50 px-4 py-3 text-center ring-1 ring-red-200 dark:bg-red-500/10 dark:ring-red-500/30">
-                  <p class="text-2xl font-bold text-red-600 dark:text-red-400">{{ summaryStats.fail }}</p>
-                  <p class="text-xs text-red-700 dark:text-red-400">Fail</p>
-                </div>
-                <div class="rounded-lg bg-slate-50 dark:bg-slate-800 px-4 py-3 text-center ring-1 ring-slate-200 dark:ring-slate-700">
-                  <p class="text-2xl font-bold text-slate-500 dark:text-slate-400">{{ summaryStats.na }}</p>
-                  <p class="text-xs text-slate-500 dark:text-slate-400">N/A</p>
-                </div>
-              </div>
-
-              <!-- Failed items -->
-              <div v-if="failedItems.length">
-                <p class="mb-2 text-xs font-semibold text-red-600">Failed Items ({{ failedItems.length }})</p>
-                <ul class="space-y-1">
-                  <li v-for="item in failedItems" :key="item.id" class="flex items-start gap-2 rounded bg-red-50 px-3 py-1.5 text-xs text-red-700 dark:bg-red-500/10 dark:text-red-400">
-                    <UIcon name="i-heroicons-x-circle" class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{{ item.question }}</span>
-                    <span v-if="item.is_critical" class="ml-auto shrink-0 font-bold text-red-500">Critical</span>
-                  </li>
-                </ul>
-              </div>
-
-              <!-- Overall result & notes -->
-              <div class="grid grid-cols-2 gap-x-5 gap-y-4">
-                <UFormField label="Overall Result">
-                  <USelect v-model="form.overall_result" :items="resultOptions" class="w-full" />
-                </UFormField>
-                <UFormField label="Submitted">
-                  <div class="flex h-full items-center">
-                    <UCheckbox v-model="form.submitted" label="Mark as submitted" />
-                  </div>
-                </UFormField>
-                <UFormField label="Notes" class="col-span-2">
-                  <UTextarea v-model="form.notes" :rows="3" class="w-full" />
-                </UFormField>
-              </div>
-
-            </div>
-          </div>
-
-          <UAlert v-if="formError" color="error" variant="soft" :description="formError" class="mx-6 mb-2 shrink-0" />
-
-          <!-- Footer -->
-          <div class="flex shrink-0 items-center justify-between border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" leading-icon="i-heroicons-printer" color="neutral" :disabled="!checklistItems.length" @click="printChecklist">
-              Print Checklist
-            </UButton>
-            <div class="flex gap-3">
-              <UButton variant="ghost" color="neutral" @click="showModal = false">Cancel</UButton>
-              <UButton :loading="saving" @click="save">{{ isEditing ? "Save Changes" : "Create Inspection" }}</UButton>
-            </div>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Delete Modal -->
-    <UModal v-model:open="showDeleteModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Inspection</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete inspection <strong>{{ deleteTarget?.inspection_no }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deleting" @click="confirmDelete">Delete</UButton>
-            </div>
+            </li>
+          </ul>
+        </section>
+        <div v-if="!shownDays.length" class="px-4 py-8 text-center text-sm text-ink-2">
+          <template v-if="filtering">
+            No inspections match these filters.
+            <button type="button" class="ml-1 cursor-pointer text-plan hover:underline" @click="clearFilters">Clear filters</button>
           </template>
-        </UCard>
-      </template>
-    </UModal>
+          <template v-else>No inspections yet. Start one from a machine's checklist.</template>
+        </div>
+        <button
+          v-if="!filtering && days.length > DAYS_SHOWN"
+          type="button" :aria-expanded="showAllDays"
+          class="flex w-full cursor-pointer items-center justify-between border-t border-rule px-3 py-2.5 text-left text-[13px] text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+          @click="showAllDays = !showAllDays"
+        >
+          <span>{{ showAllDays ? "Show only the last two weeks" : `Earlier days, ${days.length - DAYS_SHOWN}` }}</span>
+          <UIcon :name="showAllDays ? 'i-heroicons-chevron-up' : 'i-heroicons-chevron-down'" class="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+
+    <InspectionModal v-if="inspMounted" v-model:open="showInsp" :inspection-id="inspId" :prefill="inspPrefill" @saved="onInspSaved" @deleted="onInspSaved" />
+    <WorkOrderModal v-if="woMounted" v-model:open="showWo" :work-order-id="woId" :prefill="woPrefill" @saved="onWoSaved" />
   </div>
 </template>

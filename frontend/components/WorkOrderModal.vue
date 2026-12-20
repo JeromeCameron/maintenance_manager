@@ -63,6 +63,11 @@ const loadError = ref<string | null>(null)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const tab = ref<"details" | "parts" | "notes">("details")
+// Declared before the opening watcher below, which resets them
+const completing = ref(false)
+const completeDraft = ref<{ date: string; hours: number | null }>({ date: "", hours: null })
+const confirmingDelete = ref(false)
+const deleting = ref(false)
 
 const defaultForm = (): Partial<WorkOrder> => ({
   status: "requested",
@@ -263,8 +268,6 @@ const nextStep = computed<{ label: string; run: () => void } | null>(() => {
   return null
 })
 
-const completing = ref(false)
-const completeDraft = ref<{ date: string; hours: number | null }>({ date: "", hours: null })
 function startComplete() {
   completeDraft.value = { date: woTodayIso(), hours: form.value.actual_hours ?? null }
   completing.value = true
@@ -340,8 +343,6 @@ async function saveAndClose() {
   if (await persist()) open.value = false
 }
 
-const confirmingDelete = ref(false)
-const deleting = ref(false)
 async function confirmDelete() {
   if (currentId.value == null) return
   deleting.value = true
