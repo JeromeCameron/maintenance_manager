@@ -14,6 +14,25 @@ type HydrationStrategies = {
 type LazyComponent<T> = DefineComponent<HydrationStrategies, {}, {}, {}, {}, {}, {}, { hydrated: () => void }> & T
 
 interface _GlobalComponents {
+  AndonBoard: typeof import("../../components/AndonBoard.vue")['default']
+  AssetModal: typeof import("../../components/AssetModal.vue")['default']
+  AttentionQueue: typeof import("../../components/AttentionQueue.vue")['default']
+  BaleFace: typeof import("../../components/BaleFace.vue")['default']
+  BudgetModal: typeof import("../../components/BudgetModal.vue")['default']
+  ChecklistModal: typeof import("../../components/ChecklistModal.vue")['default']
+  DowntimeModal: typeof import("../../components/DowntimeModal.vue")['default']
+  InspectionModal: typeof import("../../components/InspectionModal.vue")['default']
+  InvoiceModal: typeof import("../../components/InvoiceModal.vue")['default']
+  IssueModal: typeof import("../../components/IssueModal.vue")['default']
+  LocationModal: typeof import("../../components/LocationModal.vue")['default']
+  PartModal: typeof import("../../components/PartModal.vue")['default']
+  PmModal: typeof import("../../components/PmModal.vue")['default']
+  PoModal: typeof import("../../components/PoModal.vue")['default']
+  PoRow: typeof import("../../components/PoRow.vue")['default']
+  SettingModal: typeof import("../../components/SettingModal.vue")['default']
+  SupplierModal: typeof import("../../components/SupplierModal.vue")['default']
+  TaskModal: typeof import("../../components/TaskModal.vue")['default']
+  UserModal: typeof import("../../components/UserModal.vue")['default']
   WorkOrderModal: typeof import("../../components/WorkOrderModal.vue")['default']
   UAccordion: typeof import("../../node_modules/@nuxt/ui/dist/runtime/components/Accordion.vue")['default']
   UAlert: typeof import("../../node_modules/@nuxt/ui/dist/runtime/components/Alert.vue")['default']
@@ -100,6 +119,25 @@ interface _GlobalComponents {
   Html: typeof import("../../node_modules/nuxt/dist/head/runtime/components")['Html']
   Body: typeof import("../../node_modules/nuxt/dist/head/runtime/components")['Body']
   NuxtIsland: typeof import("../../node_modules/nuxt/dist/app/components/nuxt-island")['default']
+  LazyAndonBoard: LazyComponent<typeof import("../../components/AndonBoard.vue")['default']>
+  LazyAssetModal: LazyComponent<typeof import("../../components/AssetModal.vue")['default']>
+  LazyAttentionQueue: LazyComponent<typeof import("../../components/AttentionQueue.vue")['default']>
+  LazyBaleFace: LazyComponent<typeof import("../../components/BaleFace.vue")['default']>
+  LazyBudgetModal: LazyComponent<typeof import("../../components/BudgetModal.vue")['default']>
+  LazyChecklistModal: LazyComponent<typeof import("../../components/ChecklistModal.vue")['default']>
+  LazyDowntimeModal: LazyComponent<typeof import("../../components/DowntimeModal.vue")['default']>
+  LazyInspectionModal: LazyComponent<typeof import("../../components/InspectionModal.vue")['default']>
+  LazyInvoiceModal: LazyComponent<typeof import("../../components/InvoiceModal.vue")['default']>
+  LazyIssueModal: LazyComponent<typeof import("../../components/IssueModal.vue")['default']>
+  LazyLocationModal: LazyComponent<typeof import("../../components/LocationModal.vue")['default']>
+  LazyPartModal: LazyComponent<typeof import("../../components/PartModal.vue")['default']>
+  LazyPmModal: LazyComponent<typeof import("../../components/PmModal.vue")['default']>
+  LazyPoModal: LazyComponent<typeof import("../../components/PoModal.vue")['default']>
+  LazyPoRow: LazyComponent<typeof import("../../components/PoRow.vue")['default']>
+  LazySettingModal: LazyComponent<typeof import("../../components/SettingModal.vue")['default']>
+  LazySupplierModal: LazyComponent<typeof import("../../components/SupplierModal.vue")['default']>
+  LazyTaskModal: LazyComponent<typeof import("../../components/TaskModal.vue")['default']>
+  LazyUserModal: LazyComponent<typeof import("../../components/UserModal.vue")['default']>
   LazyWorkOrderModal: LazyComponent<typeof import("../../components/WorkOrderModal.vue")['default']>
   LazyUAccordion: LazyComponent<typeof import("../../node_modules/@nuxt/ui/dist/runtime/components/Accordion.vue")['default']>
   LazyUAlert: LazyComponent<typeof import("../../node_modules/@nuxt/ui/dist/runtime/components/Alert.vue")['default']>
