@@ -207,6 +207,12 @@ const trend = computed(() => trendKeys.map((key) => {
   return { key, hours, stops }
 }))
 const trendMax = computed(() => Math.max(1, ...trend.value.map((t) => t.hours)))
+// The 12-month average, drawn as a dashed line; months above it are shaded darker
+const trendAvg = computed(() => trend.value.reduce((n, t) => n + t.hours, 0) / Math.max(1, trend.value.length))
+const trendBarClass = (t: { key: string; hours: number }) =>
+  t.key === reviewMonth.value ? "bg-down" : t.hours > trendAvg.value ? "bg-ink-2/60 group-hover:bg-ink-2/80" : "bg-ink-2/25 group-hover:bg-ink-2/45"
+// Bars take the plot height less the row kept for the value above them
+const trendBarHeight = (hours: number) => `calc((100% - 1.25rem) * ${Math.max(hours > 0 ? 0.02 : 0.005, hours / trendMax.value)})`
 
 const shortDay = (v?: string | null) => {
   if (!v) return ""
@@ -1430,30 +1436,54 @@ function downloadBuilderCsv() {
       <p v-else class="text-[15px] text-ink-2">Planned stops aren't counted here. They're in the downtime log.</p>
 
       <!-- Last 12 months -->
-      <div>
-        <h2 class="mb-3 text-sm text-ink-2">Unplanned hours, last 12 months<template v-if="reviewSite != null">, {{ siteName }}</template></h2>
-        <div class="flex h-24 items-end gap-1 sm:gap-1.5">
+      <div class="rounded-md bg-panel px-4 pb-4 pt-4 sm:px-5">
+        <div class="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+          <div>
+            <h2 class="font-display text-lg font-semibold leading-tight">Unplanned hours, last 12 months<template v-if="reviewSite != null">, {{ siteName }}</template></h2>
+            <p class="text-[13px] text-ink-2">Click a month to review it</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-[2px] bg-ink-2/60" />Above average</span>
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-[2px] bg-ink-2/25" />Below</span>
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-[2px] bg-down" />{{ monthName(reviewMonth) }}</span>
+          </div>
+        </div>
+        <div class="relative flex h-44 items-end gap-1 border-b border-rule sm:gap-2">
+          <!-- 12-month average -->
+          <div
+            class="pointer-events-none absolute inset-x-0 z-10 border-t-[1.5px] border-dashed border-ink-2"
+            :style="{ bottom: trendBarHeight(trendAvg) }"
+            aria-hidden="true"
+          >
+            <span class="absolute -top-[1.2rem] right-0 bg-panel pl-1.5 text-xs text-ink">Average {{ hrs(trendAvg) }} h</span>
+          </div>
           <button
-            v-for="t in trend"
+            v-for="(t, i) in trend"
             :key="t.key"
             type="button"
-            class="group flex h-full flex-1 items-end"
+            class="group flex h-full min-w-0 flex-1 cursor-pointer flex-col items-center justify-end"
             :aria-label="`${monthName(t.key)}: ${hrs(t.hours)} hours, ${t.stops} ${plural(t.stops, 'stoppage', 'stoppages')}`"
             :aria-pressed="t.key === reviewMonth"
             :title="`${monthName(t.key)}: ${hrs(t.hours)} h, ${t.stops} ${plural(t.stops, 'stoppage', 'stoppages')}`"
             @click="reviewMonth = t.key"
           >
+            <span class="relative z-20 mb-1 bg-panel px-0.5 text-[11px] tabular-nums sm:text-xs" :class="t.key === reviewMonth ? 'font-semibold text-down' : 'text-ink-2'">{{ hrs(t.hours) }}</span>
             <span
-              class="block w-full rounded-t-[2px] transition-colors"
-              :class="t.key === reviewMonth ? 'bg-down' : 'bg-ink-2/30 group-hover:bg-ink-2/60'"
-              :style="{ height: `${Math.max(t.hours > 0 ? 3 : 1, (t.hours / trendMax) * 100)}%` }"
+              class="trend-bar block w-full rounded-t-[3px] transition-colors"
+              :class="trendBarClass(t)"
+              :style="{ height: trendBarHeight(t.hours), animationDelay: `${i * 40}ms` }"
             />
           </button>
         </div>
-        <div class="mt-1.5 flex gap-1 sm:gap-1.5">
-          <span v-for="t in trend" :key="t.key" class="flex-1 text-center text-[11px]" :class="t.key === reviewMonth ? 'text-ink' : 'text-ink-2'">{{ monthShort(t.key) }}</span>
+        <div class="mt-1.5 flex gap-1 sm:gap-2">
+          <span v-for="t in trend" :key="t.key" class="flex-1 text-center text-[11px] sm:text-xs" :class="t.key === reviewMonth ? 'font-semibold text-ink' : 'text-ink-2'">{{ monthShort(t.key) }}</span>
         </div>
-        <p class="mt-3 max-w-3xl text-sm text-ink-2">{{ trendSentence }}</p>
+        <div class="mt-0.5 flex gap-1 sm:gap-2" aria-hidden="true">
+          <span v-for="t in trend" :key="t.key" class="flex-1 text-center text-[11px] tabular-nums text-ink-2">
+            {{ t.stops }}<span class="hidden lg:inline">{{ ` ${plural(t.stops, "stop", "stops")}` }}</span>
+          </span>
+        </div>
+        <p class="mt-3 max-w-3xl text-sm text-ink-2">{{ trendSentence }}<span class="lg:hidden"> The small numbers under the months are stoppages.</span></p>
       </div>
 
       <!-- The data behind it -->
@@ -1788,3 +1818,10 @@ function downloadBuilderCsv() {
     <AssetModal v-model:open="showAsset" :asset-id="openAssetId" />
   </div>
 </template>
+
+<style scoped>
+/* The bars rise once when the page opens */
+.trend-bar { transform-origin: bottom; animation: trend-rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes trend-rise { from { transform: scaleY(0); } }
+@media (prefers-reduced-motion: reduce) { .trend-bar { animation: none; } }
+</style>
