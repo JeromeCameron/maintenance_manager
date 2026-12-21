@@ -1,1502 +1,613 @@
 <script setup lang="ts">
-import type { Holiday, AssetModel, DowntimeCause, DowntimeFactorType, PartCategory, InspectionTemplate, InspectionTemplateItem, PmPlans, PmTask, CostCentre } from "~/types"
+import type { AssetModel, CostCentre, DowntimeCause, DowntimeFactor, DowntimeFactorType, Holiday, PartCategory, PmPlans, PmTask } from "~/types"
 import type { CommodityRate } from "~/composables/useCommodityRates"
+import type { SettingField } from "~/composables/useSettingsMeta"
 
-const { getAll: getHolidays, create: createHoliday, update: updateHoliday, remove: removeHoliday } = useHolidays()
-const { getAll: getModels, getOne: getModel, create: createModel, update: updateModel, remove: removeModel } = useAssetModels()
-const { getCauses, createCause, updateCause, removeCause, getFactorTypes, createFactorType, updateFactorType, removeFactorType } = useDowntime()
-const { getCategories, createCategory, updateCategory, removeCategory } = useInventory()
-const { getTemplates, createTemplate, updateTemplate, removeTemplate, getItemsByTemplate, createItem, updateItem, removeItem } = useInspections()
-const { getPlans, createPlan, updatePlan, removePlan, getTasksByPlan, createTask, removeTask } = useMaintenance()
+const route = useRoute()
+const router = useRouter()
+const { isAdmin } = useAuth()
+const holidaysApi = useHolidays()
+const modelsApi = useAssetModels()
+const { getAll: getAssets } = useAssets()
+const { getAll: getDowntimes, getCauses, createCause, updateCause, removeCause, getFactorTypes, createFactorType, updateFactorType, removeFactorType, getFactors } = useDowntime()
+const { getParts, getCategories, createCategory, updateCategory, removeCategory } = useInventory()
+const { getTemplates, getAllItems, getAll: getInspections } = useInspections()
+const { getPlans, createPlan, updatePlan, removePlan, getTasksByPlan, createTask, removeTask, getAllPMs } = useMaintenance()
 const { getCostCentres, createCostCentre, updateCostCentre, removeCostCentre } = useFinance()
 const { getAll: getLocations } = useLocations()
-const { getAll: getRates, create: createRate, update: updateRate, remove: removeRate } = useCommodityRates()
+const ratesApi = useCommodityRates()
 
-const activeTab = ref("holidays")
-const tabs = [
-  { value: "holidays", slot: "holidays", label: "Holidays", icon: "i-heroicons-calendar-days" },
-  { value: "asset-models", slot: "asset-models", label: "Asset Models", icon: "i-heroicons-cube" },
-  { value: "downtime-causes", slot: "downtime-causes", label: "Downtime Causes", icon: "i-heroicons-exclamation-triangle" },
-  { value: "downtime-factors", slot: "downtime-factors", label: "Downtime Factors", icon: "i-heroicons-clock" },
-  { value: "part-categories", slot: "part-categories", label: "Part Categories", icon: "i-heroicons-tag" },
-  { value: "inspection-templates", slot: "inspection-templates", label: "Inspection Templates", icon: "i-heroicons-clipboard-document-check" },
-  { value: "pm-plans", slot: "pm-plans", label: "PM Plans", icon: "i-heroicons-wrench-screwdriver" },
-  { value: "cost-centres", slot: "cost-centres", label: "Cost Centres", icon: "i-heroicons-building-office" },
-  { value: "commodity-rates", slot: "commodity-rates", label: "Commodity Rates", icon: "i-heroicons-currency-dollar" },
-]
+const [
+  { data: holidays, refresh: refreshHolidays }, { data: models, refresh: refreshModels }, { data: assets },
+  { data: downtimes }, { data: causes, refresh: refreshCauses }, { data: factorTypes, refresh: refreshFactorTypes }, { data: factors },
+  { data: parts }, { data: categories, refresh: refreshCategories },
+  { data: templates, refresh: refreshTemplates }, { data: items, refresh: refreshItems }, { data: inspections },
+  { data: plans, refresh: refreshPlans }, { data: pmTasks, refresh: refreshPmTasks }, { data: assetPms },
+  { data: costCentres, refresh: refreshCostCentres }, { data: locations }, { data: rates, refresh: refreshRates },
+] = await Promise.all([
+  useAsyncData("settings-holidays", () => holidaysApi.getAll()),
+  useAsyncData("all-asset-models", () => modelsApi.getAll()),
+  useAsyncData("assets", () => getAssets()),
+  useAsyncData("downtimes", () => getDowntimes()),
+  useAsyncData("downtime-causes", () => getCauses()),
+  useAsyncData("downtime-factor-types", () => getFactorTypes()),
+  useAsyncData("settings-factors", () => getFactors().catch(() => [] as DowntimeFactor[])),
+  useAsyncData("parts", () => getParts()),
+  useAsyncData("part-cats", () => getCategories()),
+  useAsyncData("insp-templates", () => getTemplates()),
+  useAsyncData("insp-items", () => getAllItems()),
+  useAsyncData("inspections", () => getInspections()),
+  useAsyncData("pm-plans", () => getPlans()),
+  useAsyncData("settings-pm-tasks", async () => {
+    const ps = await getPlans()
+    return (await Promise.all(ps.map((p) => getTasksByPlan(p.pm_id).catch(() => [] as PmTask[])))).flat()
+  }),
+  useAsyncData("asset-pms", () => getAllPMs()),
+  useAsyncData("cost-centres", () => getCostCentres()),
+  useAsyncData("locations-select", () => getLocations()),
+  useAsyncData("commodity-rates", () => ratesApi.getAll()),
+])
 
-// ── Holidays ─────────────────────────────────────────────────
-const { data: holidays, refresh: refreshHolidays } = await useAsyncData("settings-holidays", () => getHolidays())
-
-const holidayColumns = [
-  { accessorKey: "name", header: "Name" },
-  { accessorKey: "holiday_date", header: "Date" },
-  { id: "actions", header: "" },
-]
-
-const showHolidayModal = ref(false)
-const holidayEditing = ref<Holiday | null>(null)
-const holidayForm = ref<Partial<Holiday>>({})
-const savingHoliday = ref(false)
-const holidayError = ref<string | null>(null)
-
-function openCreateHoliday() {
-  holidayEditing.value = null
-  holidayForm.value = {}
-  holidayError.value = null
-  showHolidayModal.value = true
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const countBy = <T,>(list: T[] | null | undefined, key: (x: T) => unknown) => {
+  const m = new Map<unknown, number>()
+  for (const x of list ?? []) m.set(key(x), (m.get(key(x)) ?? 0) + 1)
+  return m
 }
+const today = woToday()
+const thisYear = today.getFullYear()
 
-function openEditHoliday(row: Holiday) {
-  holidayEditing.value = row
-  holidayForm.value = { ...row }
-  holidayError.value = null
-  showHolidayModal.value = true
+// ── Holidays ───────────────────────────────────────────────────
+const holidayYears = computed(() => {
+  const by = new Map<number, Holiday[]>()
+  for (const h of holidays.value ?? []) {
+    const y = Number(h.holiday_date.slice(0, 4))
+    by.set(y, [...(by.get(y) ?? []), h])
+  }
+  for (const list of by.values()) list.sort((a, b) => a.holiday_date.localeCompare(b.holiday_date))
+  return by
+})
+const latestYear = computed(() => Math.max(0, ...holidayYears.value.keys()))
+// From October on, next year's holidays should be in; before that, this year's
+const yearNeeded = computed(() => {
+  if (!holidayYears.value.has(thisYear)) return thisYear
+  if (today.getMonth() >= 9 && !holidayYears.value.has(thisYear + 1)) return thisYear + 1
+  return null
+})
+const shownYears = computed(() => {
+  const ys = [...holidayYears.value.keys()].sort((a, b) => b - a)
+  return ys.filter((y) => y >= thisYear - 1)
+})
+const weekday = (iso: string) => woParseDay(iso)?.toLocaleDateString("en-US", { weekday: "short" }) ?? ""
+const holidayDate = (iso: string) => `${weekday(iso)}, ${woShortDate(iso)}`
+const copyPreview = ref<ReturnType<typeof holidaysForYear> | null>(null)
+const copying = ref(false)
+const copyError = ref<string | null>(null)
+function startCopy() {
+  const source = holidayYears.value.get(latestYear.value) ?? []
+  copyPreview.value = holidaysForYear(source, yearNeeded.value ?? latestYear.value + 1)
+  copyError.value = null
 }
-
-async function saveHoliday() {
-  savingHoliday.value = true
-  holidayError.value = null
+async function addCopied() {
+  if (!copyPreview.value) return
+  copying.value = true
+  copyError.value = null
   try {
-    if (holidayEditing.value?.holiday_id) {
-      await updateHoliday(holidayEditing.value.holiday_id, holidayForm.value as Holiday)
-    } else {
-      await createHoliday(holidayForm.value as Holiday)
-    }
+    for (const h of copyPreview.value) await holidaysApi.create({ name: h.name, holiday_date: h.holiday_date })
+    copyPreview.value = null
     await refreshHolidays()
-    showHolidayModal.value = false
-  } catch (e: unknown) {
-    holidayError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingHoliday.value = false
-  }
-}
-
-const deleteHolidayTarget = ref<Holiday | null>(null)
-const deletingHoliday = ref(false)
-const showDeleteHolidayModal = computed({
-  get: () => !!deleteHolidayTarget.value,
-  set: (v) => { if (!v) deleteHolidayTarget.value = null },
-})
-
-async function confirmDeleteHoliday() {
-  if (!deleteHolidayTarget.value?.holiday_id) return
-  deletingHoliday.value = true
-  try {
-    await removeHoliday(deleteHolidayTarget.value.holiday_id)
+  } catch (e) {
+    copyError.value = (e as { message?: string }).message ?? "Some holidays couldn't be added. Check the list before trying again."
     await refreshHolidays()
-    deleteHolidayTarget.value = null
-  } finally {
-    deletingHoliday.value = false
-  }
+  } finally { copying.value = false }
 }
 
-// ── Asset Models ─────────────────────────────────────────────
-const { data: models, refresh: refreshModels } = await useAsyncData("settings-models", () => getModels())
-
-const modelColumns = [
-  { accessorKey: "model_no", header: "Model No." },
-  { accessorKey: "manufacturer", header: "Manufacturer" },
-  { accessorKey: "category", header: "Category" },
-  { accessorKey: "description", header: "Description" },
-  { id: "actions", header: "" },
-]
-
-const categoryOptions = ["baler", "conveyor", "bobcat", "forklift", "scale"]
-const balerTypeOptions = ["vertical", "horizontal"]
-const balerSizeOptions = ["small", "medium", "large"]
-const isModelBaler = computed(() => modelForm.value.category === "baler")
-const showModelModal = ref(false)
-const modelEditing = ref<AssetModel | null>(null)
-const modelForm = ref<Partial<AssetModel>>({})
-const savingModel = ref(false)
-const modelError = ref<string | null>(null)
-
-function openCreateModel() {
-  modelEditing.value = null
-  modelForm.value = {}
-  modelError.value = null
-  showModelModal.value = true
+// ── Machines ───────────────────────────────────────────────────
+const inService = computed(() => (assets.value ?? []).filter((a) => !["retired", "disposed"].includes(String(a.status))))
+const assetsByModel = computed(() => {
+  const m = new Map<string, string[]>()
+  for (const a of assets.value ?? []) if (a.model_no) m.set(a.model_no, [...(m.get(a.model_no) ?? []), a.asset_id])
+  return m
+})
+const byKind = <T,>(list: T[], kind: (x: T) => string | undefined, name: (x: T) => string) =>
+  [...machineKinds, "other"].map((k) => ({ kind: k, rows: list.filter((x) => (kind(x) && machineKinds.includes(kind(x)!) ? kind(x) : "other") === k).sort((a, b) => name(a).localeCompare(name(b))) })).filter((g) => g.rows.length)
+const modelGroups = computed(() => byKind(models.value ?? [], (m) => m.category, (m) => `${m.manufacturer} ${m.model_no}`))
+const unusedModels = computed(() => (models.value ?? []).filter((m) => !assetsByModel.value.get(m.model_no)?.length))
+const balersNoSpec = computed(() => (models.value ?? []).filter((m) => m.category === "baler" && !(m.bale_time && m.bale_weight) && assetsByModel.value.get(m.model_no)?.length))
+function modelLine(m: AssetModel) {
+  const on = assetsByModel.value.get(m.model_no) ?? []
+  const bits = [on.length ? `On ${on.length > 3 ? plural(on.length, "machine", "machines") : on.join(", ")}` : "Not on any machine"]
+  if (m.category === "baler") bits.push(m.bale_time && m.bale_weight ? `${m.bale_weight.toLocaleString()} lb bale every ${m.bale_time} min` : "No bale time or weight, so it isn't in baling capacity")
+  return finSentences(bits)
 }
 
-async function openEditModel(row: AssetModel) {
-  modelEditing.value = row
-  modelForm.value = { ...await getModel(row.model_no) }
-  modelError.value = null
-  showModelModal.value = true
+const tasksByPlan = computed(() => countBy(pmTasks.value, (t) => t.pm_id))
+const machinesByPlan = computed(() => countBy(assetPms.value, (a) => a.pm_plan_id))
+const planGroups = computed(() => byKind(plans.value ?? [], (p) => p.asset_type, (p) => p.pm_id))
+const plansNoTasks = computed(() => (plans.value ?? []).filter((p) => !tasksByPlan.value.get(p.pm_id)))
+const plansUnused = computed(() => (plans.value ?? []).filter((p) => !machinesByPlan.value.get(p.pm_id)))
+function planLine(p: PmPlans) {
+  const t = tasksByPlan.value.get(p.pm_id) ?? 0
+  const m = machinesByPlan.value.get(p.pm_id) ?? 0
+  return [`${p.pm_id}. ${pmPlanCadence(p)}`, t ? plural(t, "task", "tasks") : "", m ? `On ${plural(m, "machine", "machines")}` : ""].filter(Boolean).join(". ")
 }
+const planWarn = (p: PmPlans) => finSentences([!tasksByPlan.value.get(p.pm_id) ? "No task list" : "", !machinesByPlan.value.get(p.pm_id) ? "Not on any machine" : ""])
 
-async function saveModel() {
-  savingModel.value = true
-  modelError.value = null
-  try {
-    if (modelEditing.value) {
-      await updateModel(modelEditing.value.model_no, modelForm.value as AssetModel)
-    } else {
-      await createModel(modelForm.value as AssetModel)
-    }
-    await refreshModels()
-    showModelModal.value = false
-  } catch (e: unknown) {
-    modelError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingModel.value = false
-  }
-}
-
-const deleteModelTarget = ref<AssetModel | null>(null)
-const deletingModel = ref(false)
-const showDeleteModelModal = computed({
-  get: () => !!deleteModelTarget.value,
-  set: (v) => { if (!v) deleteModelTarget.value = null },
+const itemsByTemplate = computed(() => countBy(items.value, (i) => i.template_id))
+const criticalByTemplate = computed(() => countBy((items.value ?? []).filter((i) => i.is_critical), (i) => i.template_id))
+const usesByTemplate = computed(() => countBy(inspections.value, (i) => i.template_id))
+const checklistGroups = computed(() => byKind(templates.value ?? [], (t) => t.asset_type, (t) => `${t.frequency === "daily" ? 0 : t.frequency === "weekly" ? 1 : 2}${t.name}`))
+const kindsNoChecklist = computed(() => {
+  const kinds = new Set(inService.value.map((a) => String(a.category)))
+  const covered = new Set((templates.value ?? []).filter((t) => t.active !== false).map((t) => t.asset_type))
+  return machineKinds.filter((k) => kinds.has(k) && !covered.has(k as never))
 })
 
-async function confirmDeleteModel() {
-  if (!deleteModelTarget.value) return
-  deletingModel.value = true
-  try {
-    await removeModel(deleteModelTarget.value.model_no)
-    await refreshModels()
-    deleteModelTarget.value = null
-  } finally {
-    deletingModel.value = false
-  }
-}
-
-// ── Downtime Causes ──────────────────────────────────────────
-const { data: causes, refresh: refreshCauses } = await useAsyncData("settings-causes", () => getCauses())
-
-const causeColumns = [
-  { accessorKey: "name", header: "Name" },
-  { accessorKey: "description", header: "Description" },
-  { accessorKey: "active", header: "Active" },
-  { id: "actions", header: "" },
-]
-
-const showCauseModal = ref(false)
-const causeEditing = ref<DowntimeCause | null>(null)
-const causeForm = ref<Partial<DowntimeCause>>({ active: true })
-const savingCause = ref(false)
-const causeError = ref<string | null>(null)
-
-function openCreateCause() {
-  causeEditing.value = null
-  causeForm.value = { active: true }
-  causeError.value = null
-  showCauseModal.value = true
-}
-
-function openEditCause(row: DowntimeCause) {
-  causeEditing.value = row
-  causeForm.value = { ...row }
-  causeError.value = null
-  showCauseModal.value = true
-}
-
-async function saveCause() {
-  savingCause.value = true
-  causeError.value = null
-  try {
-    if (causeEditing.value?.cause_id) {
-      await updateCause(causeEditing.value.cause_id, causeForm.value as DowntimeCause)
-    } else {
-      await createCause(causeForm.value as DowntimeCause)
-    }
-    await refreshCauses()
-    showCauseModal.value = false
-  } catch (e: unknown) {
-    causeError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingCause.value = false
-  }
-}
-
-const deleteCauseTarget = ref<DowntimeCause | null>(null)
-const deletingCause = ref(false)
-const showDeleteCauseModal = computed({
-  get: () => !!deleteCauseTarget.value,
-  set: (v) => { if (!v) deleteCauseTarget.value = null },
+// ── Downtime and stock ─────────────────────────────────────────
+const stopsByCause = computed(() => countBy(downtimes.value, (d) => d.cause_id))
+const causeRows = computed(() => [...(causes.value ?? [])].sort((a, b) => Number(b.active !== false) - Number(a.active !== false) || (stopsByCause.value.get(b.cause_id) ?? 0) - (stopsByCause.value.get(a.cause_id) ?? 0)))
+const usesByFactor = computed(() => countBy(factors.value, (f) => f.factor_type_id))
+const factorRows = computed(() => [...(factorTypes.value ?? [])].sort((a, b) => Number(b.active !== false) - Number(a.active !== false) || (usesByFactor.value.get(b.factor_type_id) ?? 0) - (usesByFactor.value.get(a.factor_type_id) ?? 0)))
+const partsByCategory = computed(() => countBy(parts.value, (p) => p.category_id))
+const catKey = (n: string) => n.trim().toLowerCase().replace(/(es|s)$/, "")
+const duplicateCats = computed(() => {
+  const m = new Map<string, PartCategory[]>()
+  for (const c of categories.value ?? []) m.set(catKey(c.name), [...(m.get(catKey(c.name)) ?? []), c])
+  return [...m.values()].filter((l) => l.length > 1)
 })
+const categoryRows = computed(() => [...(categories.value ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
 
-async function confirmDeleteCause() {
-  if (!deleteCauseTarget.value?.cause_id) return
-  deletingCause.value = true
-  try {
-    await removeCause(deleteCauseTarget.value.cause_id)
-    await refreshCauses()
-    deleteCauseTarget.value = null
-  } finally {
-    deletingCause.value = false
-  }
-}
+// ── Money ──────────────────────────────────────────────────────
+const siteName = (id?: number) => (locations.value ?? []).find((l) => l.location_id === id)?.name
+const costCentreRows = computed(() => [...(costCentres.value ?? [])].sort((a, b) => a.gl_code.localeCompare(b.gl_code)))
+const rateRows = computed(() => [...(rates.value ?? [])].sort((a, b) => b.effective_date.localeCompare(a.effective_date)))
+const currentRate = computed(() => rateRows.value.find((r) => r.effective_date <= woTodayIso()) ?? rateRows.value[rateRows.value.length - 1])
+const rateText = (r: CommodityRate) => `US$${r.rate_per_lb.toFixed(2)} a pound`
 
-// ── Downtime Factor Types ────────────────────────────────────
-const { data: factorTypes, refresh: refreshFactorTypes } = await useAsyncData("settings-factor-types", () => getFactorTypes())
-
-const factorTypeColumns = [
-  { accessorKey: "name", header: "Name" },
-  { accessorKey: "description", header: "Description" },
-  { accessorKey: "active", header: "Active" },
-  { id: "actions", header: "" },
-]
-
-const showFactorTypeModal = ref(false)
-const factorTypeEditing = ref<DowntimeFactorType | null>(null)
-const factorTypeForm = ref<Partial<DowntimeFactorType>>({ active: true })
-const savingFactorType = ref(false)
-const factorTypeError = ref<string | null>(null)
-
-function openCreateFactorType() {
-  factorTypeEditing.value = null
-  factorTypeForm.value = { active: true }
-  factorTypeError.value = null
-  showFactorTypeModal.value = true
-}
-
-function openEditFactorType(row: DowntimeFactorType) {
-  factorTypeEditing.value = row
-  factorTypeForm.value = { ...row }
-  factorTypeError.value = null
-  showFactorTypeModal.value = true
-}
-
-async function saveFactorType() {
-  savingFactorType.value = true
-  factorTypeError.value = null
-  try {
-    if (factorTypeEditing.value?.factor_type_id) {
-      await updateFactorType(factorTypeEditing.value.factor_type_id, factorTypeForm.value as DowntimeFactorType)
-    } else {
-      await createFactorType(factorTypeForm.value as DowntimeFactorType)
-    }
-    await refreshFactorTypes()
-    showFactorTypeModal.value = false
-  } catch (e: unknown) {
-    factorTypeError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingFactorType.value = false
-  }
-}
-
-const deleteFactorTypeTarget = ref<DowntimeFactorType | null>(null)
-const deletingFactorType = ref(false)
-const showDeleteFactorTypeModal = computed({
-  get: () => !!deleteFactorTypeTarget.value,
-  set: (v) => { if (!v) deleteFactorTypeTarget.value = null },
+// ── Sections ───────────────────────────────────────────────────
+interface Section { id: string; group: string; label: string; count?: number; note?: string; about: string }
+const sections = computed<Section[]>(() => [
+  { id: "holidays", group: "Calendar", label: "Holidays", count: holidayYears.value.get(thisYear)?.length, note: yearNeeded.value ? `needs ${yearNeeded.value}` : "", about: "Days the sites close. Downtime on these days isn't counted as lost time." },
+  { id: "models", group: "Machines", label: "Machine models", count: models.value?.length, note: balersNoSpec.value.length ? "bale times missing" : unusedModels.value.length ? `${unusedModels.value.length} unused` : "", about: "Makes and models of machine. Bale time and weight drive each site's baling capacity." },
+  { id: "plans", group: "Machines", label: "PM plans", count: plans.value?.length, note: plansNoTasks.value.length ? `${plansNoTasks.value.length} without tasks` : "", about: "Planned services and their task lists. Each machine follows the plans set on its record." },
+  { id: "checklists", group: "Machines", label: "Inspection checklists", count: templates.value?.filter((t) => t.active !== false).length, note: kindsNoChecklist.value.length ? `none for ${kindsNoChecklist.value.map((k) => machineKindPlural[k].toLowerCase()).join(", ")}` : "", about: "The questions asked on each inspection. Critical questions are the ones that should stop a machine." },
+  { id: "causes", group: "Downtime", label: "Causes", count: causes.value?.filter((c) => c.active !== false).length, about: "What stopped a machine. Every downtime record picks one." },
+  { id: "delays", group: "Downtime", label: "Delay reasons", count: factorTypes.value?.filter((c) => c.active !== false).length, about: "Why a repair took longer than it should, such as waiting on parts or a contractor." },
+  { id: "categories", group: "Stock", label: "Part categories", count: categories.value?.length, note: duplicateCats.value.length ? "duplicates" : "", about: "How spare parts are grouped on the inventory page." },
+  { id: "cost-centres", group: "Money", label: "Cost centres", count: costCentres.value?.length, about: "GL codes that budgets and invoices are charged to." },
+  { id: "rate", group: "Money", label: "Recycling rate", about: "What a pound of recyclables is worth. Used to put a value on bales lost to downtime." },
+])
+const groups = computed(() => [...new Set(sections.value.map((s) => s.group))].map((g) => ({ group: g, items: sections.value.filter((s) => s.group === g) })))
+const view = computed({
+  get: () => (sections.value.some((s) => s.id === route.query.view) ? String(route.query.view) : "holidays"),
+  set: (v: string) => router.replace({ query: { ...route.query, view: v === "holidays" ? undefined : v } }),
 })
+const section = computed(() => sections.value.find((s) => s.id === view.value)!)
+const viewOptions = computed(() => sections.value.map((s) => ({ label: `${s.group}: ${s.label}${s.note ? `, ${s.note}` : ""}`, value: s.id })))
 
-async function confirmDeleteFactorType() {
-  if (!deleteFactorTypeTarget.value?.factor_type_id) return
-  deletingFactorType.value = true
-  try {
-    await removeFactorType(deleteFactorTypeTarget.value.factor_type_id)
-    await refreshFactorTypes()
-    deleteFactorTypeTarget.value = null
-  } finally {
-    deletingFactorType.value = false
-  }
-}
-
-// ── Part Categories ──────────────────────────────────────────
-const { data: categories, refresh: refreshCategories } = await useAsyncData("settings-categories", () => getCategories())
-
-const categoryColumns = [
-  { accessorKey: "name", header: "Name" },
-  { id: "actions", header: "" },
-]
-
-const showCategoryModal = ref(false)
-const categoryEditing = ref<PartCategory | null>(null)
-const categoryForm = ref<Partial<PartCategory>>({})
-const savingCategory = ref(false)
-const categoryError = ref<string | null>(null)
-
-function openCreateCategory() {
-  categoryEditing.value = null
-  categoryForm.value = {}
-  categoryError.value = null
-  showCategoryModal.value = true
-}
-
-function openEditCategory(row: PartCategory) {
-  categoryEditing.value = row
-  categoryForm.value = { ...row }
-  categoryError.value = null
-  showCategoryModal.value = true
-}
-
-async function saveCategory() {
-  savingCategory.value = true
-  categoryError.value = null
-  try {
-    if (categoryEditing.value?.id) {
-      await updateCategory(categoryEditing.value.id, categoryForm.value as PartCategory)
-    } else {
-      await createCategory(categoryForm.value as PartCategory)
-    }
-    await refreshCategories()
-    showCategoryModal.value = false
-  } catch (e: unknown) {
-    categoryError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingCategory.value = false
-  }
-}
-
-const deleteCategoryTarget = ref<PartCategory | null>(null)
-const deletingCategory = ref(false)
-const showDeleteCategoryModal = computed({
-  get: () => !!deleteCategoryTarget.value,
-  set: (v) => { if (!v) deleteCategoryTarget.value = null },
+const problems = computed(() => {
+  const out: { view: string; text: string }[] = []
+  if (yearNeeded.value) out.push({ view: "holidays", text: yearNeeded.value > thisYear
+    ? `No holidays are set for ${yearNeeded.value}, so downtime from January 1 will count holidays as working days.`
+    : `No holidays are set for ${thisYear}, so downtime this year counts holidays as working days.` })
+  if (plansNoTasks.value.length) out.push({ view: "plans", text: `${plansNoTasks.value.length} of the ${plans.value?.length} PM plans ${plansNoTasks.value.length === 1 ? "has" : "have"} no task list, so the work order for them can't be ticked off step by step.` })
+  if (balersNoSpec.value.length) out.push({ view: "models", text: `${plural(balersNoSpec.value.length, "baler model has", "baler models have")} no bale time, so ${balersNoSpec.value.length === 1 ? "it's" : "they're"} left out of baling capacity.` })
+  if (kindsNoChecklist.value.length) out.push({ view: "checklists", text: `${kindsNoChecklist.value.map((k) => machineKindPlural[k]).join(" and ")} have no inspection checklist.` })
+  if (duplicateCats.value.length) out.push({ view: "categories", text: `Part categories ${duplicateCats.value.map((l) => l.map((c) => `"${c.name}"`).join(" and ")).join(", ")} look like the same thing.` })
+  return out
 })
+const headline = computed(() => problems.value[0]?.text ?? "Settings are up to date.")
+const subline = computed(() => problems.value.slice(1, 3).map((p) => p.text).join(" "))
 
-async function confirmDeleteCategory() {
-  if (!deleteCategoryTarget.value?.id) return
-  deletingCategory.value = true
-  try {
-    await removeCategory(deleteCategoryTarget.value.id)
-    await refreshCategories()
-    deleteCategoryTarget.value = null
-  } finally {
-    deletingCategory.value = false
-  }
+// ── Records ────────────────────────────────────────────────────
+interface Rec {
+  title: string; subtitle?: string; note?: string; fields: SettingField[]; initial: Record<string, unknown>; isCreate: boolean; addLabel: string
+  save: (b: Record<string, unknown>) => Promise<unknown>; remove?: () => Promise<unknown>; deleteText?: string; blockDelete?: string
+  validate?: (b: Record<string, unknown>) => string | null; done: () => unknown; plan?: PmPlans
+}
+const rec = ref<Rec | null>(null)
+const showRec = ref(false)
+function openRec(r: Rec) { rec.value = r; showRec.value = true }
+const kindOptions = machineKinds.map((k) => ({ label: machineKindLabel[k], value: k }))
+const dupName = <T extends { name: string }>(list: T[] | null | undefined, self?: T) => (b: Record<string, unknown>) => {
+  const n = String(b.name ?? "").toLowerCase()
+  return (list ?? []).some((x) => x !== self && x.name.toLowerCase() === n) ? `There's already one called ${b.name}.` : null
 }
 
-// ── Inspection Templates ──────────────────────────────────────
-const { data: templates, refresh: refreshTemplates } = await useAsyncData("settings-templates", () => getTemplates())
-
-const assetTypeOptions = ["baler", "conveyor", "bobcat", "forklift", "scale"]
-const frequencyOptions = ["daily", "weekly", "monthly"]
-
-const templateColumns = [
-  { accessorKey: "name", header: "Name" },
-  { accessorKey: "asset_type", header: "Asset Type" },
-  { accessorKey: "frequency", header: "Frequency" },
-  { accessorKey: "active", header: "Active" },
-  { id: "actions", header: "" },
-]
-
-const showTemplateModal = ref(false)
-const templateEditing = ref<InspectionTemplate | null>(null)
-const templateForm = ref<Partial<InspectionTemplate>>({ active: true })
-const savingTemplate = ref(false)
-const templateError = ref<string | null>(null)
-
-function openCreateTemplate() {
-  templateEditing.value = null
-  templateForm.value = { active: true }
-  templateError.value = null
-  showTemplateModal.value = true
+function openHoliday(h?: Holiday) {
+  openRec({
+    title: h ? h.name : "New holiday", subtitle: h ? holidayDate(h.holiday_date) + (h.holiday_date < woTodayIso() ? ", passed" : "") : "A day the sites close.",
+    fields: [{ key: "name", label: "Name", type: "text", required: true, placeholder: "Emancipation Day" }, { key: "holiday_date", label: "Date", type: "date", required: true }],
+    initial: h ? { ...h } : {}, isCreate: !h, addLabel: "Add holiday",
+    save: (b) => (h ? holidaysApi.update(h.holiday_id!, b as unknown as Holiday) : holidaysApi.create(b as unknown as Holiday)),
+    remove: h ? () => holidaysApi.remove(h.holiday_id!) : undefined, deleteText: `Delete ${h?.name}? Downtime on that day will count as working time.`,
+    validate: (b) => ((holidays.value ?? []).some((x) => x !== h && x.holiday_date === b.holiday_date) ? "There's already a holiday on that date." : null),
+    done: refreshHolidays,
+  })
+}
+function openModel(m?: AssetModel) {
+  const on = m ? assetsByModel.value.get(m.model_no) ?? [] : []
+  openRec({
+    title: m ? `${m.manufacturer} ${m.model_no}` : "New machine model", subtitle: m ? `${machineKindLabel[m.category ?? ""] ?? "Machine"}. ${modelLine(m)}.` : "A make and model of machine, set on each machine's record.",
+    note: m && m.category === "baler" && !(m.bale_time && m.bale_weight) ? "Add the bale time and weight so balers of this model count towards baling capacity." : "",
+    fields: [
+      { key: "category", label: "Kind", type: "seg", options: kindOptions },
+      { key: "manufacturer", label: "Maker", type: "text", required: true },
+      { key: "model_no", label: "Model", type: "text", required: true, fixed: true, help: m ? "Can't change once added, as machines refer to it." : "" },
+      { key: "bale_time", label: "Minutes per bale", type: "number", show: (f) => f.category === "baler" },
+      { key: "bale_weight", label: "Bale weight, lb", type: "number", show: (f) => f.category === "baler" },
+      { key: "baler_type", label: "Baler type", type: "seg", options: [{ label: "Vertical", value: "vertical" }, { label: "Horizontal", value: "horizontal" }], show: (f) => f.category === "baler" },
+      { key: "baler_size", label: "Size", type: "seg", options: [{ label: "Small", value: "small" }, { label: "Medium", value: "medium" }, { label: "Large", value: "large" }], show: (f) => f.category === "baler" },
+      { key: "ram_force", label: "Ram force, kN", type: "number", show: (f) => f.category === "baler" },
+      { key: "bale_size", label: "Bale size", type: "text", placeholder: "1200 × 800 × 700 mm", show: (f) => f.category === "baler" },
+      { key: "description", label: "Notes", type: "textarea" },
+    ],
+    initial: m ? { ...m } : { category: "baler" }, isCreate: !m, addLabel: "Add model",
+    save: (b) => (m ? modelsApi.update(m.model_no, b as unknown as AssetModel) : modelsApi.create(b as unknown as AssetModel)),
+    remove: m ? () => modelsApi.remove(m.model_no) : undefined, blockDelete: on.length ? `On ${plural(on.length, "machine", "machines")}, so it can't be deleted.` : undefined,
+    validate: (b) => (!m && (models.value ?? []).some((x) => x.model_no.toLowerCase() === String(b.model_no).toLowerCase()) ? `Model ${b.model_no} is already listed.` : null),
+    done: refreshModels,
+  })
+}
+const planTasks = computed(() => (rec.value?.plan ? (pmTasks.value ?? []).filter((t) => t.pm_id === rec.value!.plan!.pm_id) : []))
+const planSteps = computed(() => (rec.value?.plan?.description ?? "").split("\n").map((l) => l.trim()).filter((l) => /^\d+\s*[.)]/.test(l)).map((l) => l.replace(/^\d+\s*[.)]\s*/, "").trim()).filter(Boolean))
+const newPlanTask = ref("")
+const planTaskError = ref<string | null>(null)
+const planTaskBusy = ref(false)
+async function planTaskDo(fn: () => Promise<unknown>) {
+  planTaskBusy.value = true
+  planTaskError.value = null
+  try { await fn(); await refreshPmTasks() } catch (e) { planTaskError.value = (e as { message?: string }).message ?? "The task list couldn't be changed." } finally { planTaskBusy.value = false }
+}
+const addPlanTask = () => { const t = newPlanTask.value.trim(); if (!t) return; planTaskDo(async () => { await createTask({ pm_id: rec.value!.plan!.pm_id, task: t }); newPlanTask.value = "" }) }
+const stepsToTasks = () => planTaskDo(async () => { for (const s of planSteps.value) await createTask({ pm_id: rec.value!.plan!.pm_id, task: s }) })
+function openPlan(p?: PmPlans) {
+  const m = p ? machinesByPlan.value.get(p.pm_id) ?? 0 : 0
+  newPlanTask.value = ""
+  planTaskError.value = null
+  openRec({
+    title: p ? pmPlanTitle(p) : "New PM plan", subtitle: p ? `${planLine(p)}.` : "A planned service, with the tasks done each time.",
+    fields: [
+      { key: "pm_id", label: "Plan code", type: "text", required: true, fixed: true, placeholder: "Baler-PM0005" },
+      { key: "asset_type", label: "For", type: "select", required: true, options: kindOptions.map((o) => ({ ...o, label: machineKindPlural[o.value] })) },
+      { key: "frequency", label: "How often", type: "select", required: true, options: Object.entries(pmFrequencyLabel).map(([value, label]) => ({ value, label: label.charAt(0).toUpperCase() + label.slice(1) })) },
+      { key: "owner", label: "Done by", type: "seg", options: Object.entries(pmOwnerLabel).map(([value, label]) => ({ value, label: label.charAt(0).toUpperCase() + label.slice(1) })) },
+      { key: "trigger", label: "Comes due", type: "seg", options: Object.entries(pmTriggerLabel).map(([value, label]) => ({ value, label: label.charAt(0).toUpperCase() + label.slice(1) })) },
+      { key: "description", label: "Description", type: "textarea" },
+      { key: "notes", label: "Notes", type: "textarea" },
+    ],
+    initial: p ? { ...p } : { asset_type: "baler", frequency: "quarterly", owner: "maintenance_team", trigger: "calendar_based" }, isCreate: !p, addLabel: "Add plan",
+    save: (b) => (p ? updatePlan(p.pm_id, b as unknown as PmPlans) : createPlan(b as unknown as PmPlans)),
+    remove: p ? () => removePlan(p.pm_id) : undefined, blockDelete: m ? `On ${plural(m, "machine", "machines")}, so it can't be deleted.` : undefined,
+    validate: (b) => (!p && (plans.value ?? []).some((x) => x.pm_id.toLowerCase() === String(b.pm_id).toLowerCase()) ? `There's already a plan ${b.pm_id}.` : null),
+    done: () => Promise.all([refreshPlans(), refreshPmTasks()]), plan: p,
+  })
+}
+function openCause(c?: DowntimeCause) {
+  const n = c ? stopsByCause.value.get(c.cause_id) ?? 0 : 0
+  openRec({
+    title: c ? c.name : "New cause", subtitle: c ? (n ? `Picked on ${plural(n, "stop", "stops")}.` : "Not picked on any stop yet.") : "Something that stops a machine.",
+    fields: [{ key: "name", label: "Name", type: "text", required: true }, { key: "description", label: "When to pick it", type: "textarea" }, { key: "active", label: "Offered on new downtime", type: "switch", help: "Switch off to stop offering it. Past stops keep it." }],
+    initial: c ? { ...c } : { active: true }, isCreate: !c, addLabel: "Add cause",
+    save: (b) => (c ? updateCause(c.cause_id!, b as unknown as DowntimeCause) : createCause(b as unknown as DowntimeCause)),
+    remove: c ? () => removeCause(c.cause_id!) : undefined, blockDelete: n ? "Used on downtime, so switch it off instead." : undefined,
+    validate: dupName(causes.value, c), done: refreshCauses,
+  })
+}
+function openFactor(f?: DowntimeFactorType) {
+  const n = f ? usesByFactor.value.get(f.factor_type_id) ?? 0 : 0
+  openRec({
+    title: f ? f.name : "New delay reason", subtitle: f ? (n ? `Given on ${plural(n, "delay", "delays")}.` : "Not given on any delay yet.") : "A reason a repair took longer.",
+    fields: [{ key: "name", label: "Name", type: "text", required: true }, { key: "description", label: "When to pick it", type: "textarea" }, { key: "active", label: "Offered on new downtime", type: "switch", help: "Switch off to stop offering it. Past delays keep it." }],
+    initial: f ? { ...f } : { active: true }, isCreate: !f, addLabel: "Add reason",
+    save: (b) => (f ? updateFactorType(f.factor_type_id!, b as unknown as DowntimeFactorType) : createFactorType(b as unknown as DowntimeFactorType)),
+    remove: f ? () => removeFactorType(f.factor_type_id!) : undefined, blockDelete: n ? "Used on downtime, so switch it off instead." : undefined,
+    validate: dupName(factorTypes.value, f), done: refreshFactorTypes,
+  })
+}
+function openCategory(c?: PartCategory) {
+  const n = c ? partsByCategory.value.get(c.id) ?? 0 : 0
+  const twin = c ? duplicateCats.value.find((l) => l.includes(c))?.find((x) => x !== c) : undefined
+  openRec({
+    title: c ? c.name : "New part category", subtitle: c ? (n ? `${plural(n, "part", "parts")} in it.` : "No parts in it.") : "A group of spare parts.",
+    note: twin ? `Looks the same as "${twin.name}". Move its parts across on the inventory page, then delete the empty one.` : "",
+    fields: [{ key: "name", label: "Name", type: "text", required: true }],
+    initial: c ? { ...c } : {}, isCreate: !c, addLabel: "Add category",
+    save: (b) => (c ? updateCategory(c.id!, b as unknown as PartCategory) : createCategory(b as unknown as PartCategory)),
+    remove: c ? () => removeCategory(c.id!) : undefined, blockDelete: n ? `Has ${plural(n, "part", "parts")}, so it can't be deleted.` : undefined,
+    validate: dupName(categories.value, c), done: refreshCategories,
+  })
+}
+function openCostCentre(c?: CostCentre) {
+  openRec({
+    title: c ? c.gl_code : "New cost centre", subtitle: c ? finSentences([c.description ?? "", siteName(c.location_id) ?? ""]) + "." : "A GL code budgets and invoices are charged to.",
+    fields: [
+      { key: "gl_code", label: "GL code", type: "text", required: true, fixed: true },
+      { key: "location_id", label: "Site", type: "select", options: (locations.value ?? []).map((l) => ({ label: l.name, value: l.location_id })), placeholder: "Not tied to a site" },
+      { key: "description", label: "What it covers", type: "textarea" },
+    ],
+    initial: c ? { ...c } : {}, isCreate: !c, addLabel: "Add cost centre",
+    save: (b) => (c ? updateCostCentre(c.gl_code, b as unknown as CostCentre) : createCostCentre(b as unknown as CostCentre)),
+    remove: c ? () => removeCostCentre(c.gl_code) : undefined, deleteText: `Delete ${c?.gl_code}? Budgets charged to it may stop showing.`,
+    validate: (b) => (!c && (costCentres.value ?? []).some((x) => x.gl_code === b.gl_code) ? `${b.gl_code} is already listed.` : null),
+    done: refreshCostCentres,
+  })
+}
+function openRate(r?: CommodityRate) {
+  openRec({
+    title: r ? rateText(r) : "New rate", subtitle: r ? `From ${woShortDate(r.effective_date, true)}.` : "Applies from its date until the next rate.",
+    fields: [
+      { key: "rate_per_lb", label: "US$ a pound", type: "number", step: "0.01", required: true },
+      { key: "effective_date", label: "From", type: "date", required: true },
+      { key: "notes", label: "Where it comes from", type: "textarea", placeholder: "Average across PET, HDPE and glass" },
+    ],
+    initial: r ? { ...r } : { effective_date: woTodayIso() }, isCreate: !r, addLabel: "Add rate",
+    save: (b) => (r ? ratesApi.update(r.id!, b as unknown as CommodityRate) : ratesApi.create(b as unknown as CommodityRate)),
+    remove: r ? () => ratesApi.remove(r.id!) : undefined, deleteText: "Delete this rate? Downtime in its period will be valued at the rate before it.",
+    validate: (b) => (Number(b.rate_per_lb) <= 0 ? "The rate has to be more than nothing." : null),
+    done: refreshRates,
+  })
 }
 
-function openEditTemplate(row: InspectionTemplate) {
-  templateEditing.value = row
-  templateForm.value = { ...row }
-  templateError.value = null
-  showTemplateModal.value = true
+const showChecklist = ref(false)
+const checklistMounted = ref(false)
+const checklistId = ref<number | null>(null)
+function openChecklist(id: number | null) { checklistId.value = id; checklistMounted.value = true; showChecklist.value = true }
+
+function add() {
+  const v = view.value
+  if (v === "holidays") openHoliday()
+  else if (v === "models") openModel()
+  else if (v === "plans") openPlan()
+  else if (v === "checklists") openChecklist(null)
+  else if (v === "causes") openCause()
+  else if (v === "delays") openFactor()
+  else if (v === "categories") openCategory()
+  else if (v === "cost-centres") openCostCentre()
+  else openRate()
 }
+const addLabel = computed(() => ({ holidays: "Add a holiday", models: "Add a model", plans: "Add a plan", checklists: "Add a checklist", causes: "Add a cause", delays: "Add a reason", categories: "Add a category", "cost-centres": "Add a cost centre", rate: "Set a new rate" } as Record<string, string>)[view.value])
 
-async function saveTemplate() {
-  savingTemplate.value = true
-  templateError.value = null
-  try {
-    if (templateEditing.value?.id) {
-      await updateTemplate(templateEditing.value.id, templateForm.value as InspectionTemplate)
-    } else {
-      await createTemplate(templateForm.value as InspectionTemplate)
-    }
-    await refreshTemplates()
-    showTemplateModal.value = false
-  } catch (e: unknown) {
-    templateError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingTemplate.value = false
-  }
-}
-
-const deleteTemplateTarget = ref<InspectionTemplate | null>(null)
-const deletingTemplate = ref(false)
-const showDeleteTemplateModal = computed({
-  get: () => !!deleteTemplateTarget.value,
-  set: (v) => { if (!v) deleteTemplateTarget.value = null },
-})
-
-async function confirmDeleteTemplate() {
-  if (!deleteTemplateTarget.value?.id) return
-  deletingTemplate.value = true
-  try {
-    await removeTemplate(deleteTemplateTarget.value.id)
-    await refreshTemplates()
-    deleteTemplateTarget.value = null
-  } finally {
-    deletingTemplate.value = false
-  }
-}
-
-// ── Template Items (questions) ────────────────────────────────
-const showItemsModal = ref(false)
-const activeTemplate = ref<InspectionTemplate | null>(null)
-const templateItems = ref<InspectionTemplateItem[]>([])
-const loadingItems = ref(false)
-
-const itemColumns = [
-  { accessorKey: "order", header: "#" },
-  { accessorKey: "question", header: "Question" },
-  { accessorKey: "category", header: "Category" },
-  { accessorKey: "is_critical", header: "Critical" },
-  { id: "actions", header: "" },
-]
-
-async function openItemsModal(template: InspectionTemplate) {
-  activeTemplate.value = template
-  loadingItems.value = true
-  showItemsModal.value = true
-  templateItems.value = await getItemsByTemplate(template.id!)
-  loadingItems.value = false
-}
-
-const showItemForm = ref(false)
-const itemEditing = ref<InspectionTemplateItem | null>(null)
-const itemForm = ref<Partial<InspectionTemplateItem>>({ is_critical: false })
-const savingItem = ref(false)
-const itemError = ref<string | null>(null)
-
-function openCreateItem() {
-  itemEditing.value = null
-  itemForm.value = { is_critical: false, template_id: activeTemplate.value?.id, order: templateItems.value.length + 1 }
-  itemError.value = null
-  showItemForm.value = true
-}
-
-function openEditItem(row: InspectionTemplateItem) {
-  itemEditing.value = row
-  itemForm.value = { ...row }
-  itemError.value = null
-  showItemForm.value = true
-}
-
-async function saveItem() {
-  savingItem.value = true
-  itemError.value = null
-  try {
-    if (itemEditing.value?.id) {
-      const updated = await updateItem(itemEditing.value.id, itemForm.value as InspectionTemplateItem)
-      templateItems.value = templateItems.value.map((i) => i.id === updated.id ? updated : i)
-    } else {
-      const created = await createItem(itemForm.value as InspectionTemplateItem)
-      templateItems.value = [...templateItems.value, created]
-    }
-    showItemForm.value = false
-  } catch (e: unknown) {
-    itemError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingItem.value = false
-  }
-}
-
-async function deleteItem(id: number) {
-  await removeItem(id)
-  templateItems.value = templateItems.value.filter((i) => i.id !== id)
-}
-
-// ── PM Plans ──────────────────────────────────────────────────
-const { data: pmPlans, refresh: refreshPlans } = await useAsyncData("settings-pm-plans", () => getPlans())
-
-const pmTriggerOptions = ["operating_hours", "calendar_based"]
-const pmFrequencyOptions = ["daily", "weekly", "fortnightly", "monthly", "every_other_month", "every_four_month", "quarterly", "biannually", "annually"]
-const pmOwnerOptions = ["operator", "maintenance_team", "contractor"]
-const assetTypeOptionsForPm = ["baler", "conveyor", "bobcat", "forklift", "scale"]
-
-const pmPlanColumns = [
-  { accessorKey: "pm_id", header: "Plan ID" },
-  { accessorKey: "asset_type", header: "Asset Type" },
-  { accessorKey: "frequency", header: "Frequency" },
-  { accessorKey: "trigger", header: "Trigger" },
-  { accessorKey: "owner", header: "Owner" },
-  { accessorKey: "description", header: "Description" },
-  { id: "actions", header: "" },
-]
-
-const showPmPlanModal = ref(false)
-const pmPlanEditing = ref<PmPlans | null>(null)
-const pmPlanForm = ref<Partial<PmPlans>>({})
-const savingPmPlan = ref(false)
-const pmPlanError = ref<string | null>(null)
-
-function openCreatePmPlan() {
-  pmPlanEditing.value = null
-  pmPlanForm.value = {}
-  pmPlanError.value = null
-  showPmPlanModal.value = true
-}
-
-function openEditPmPlan(row: PmPlans) {
-  pmPlanEditing.value = row
-  pmPlanForm.value = { ...row }
-  pmPlanError.value = null
-  showPmPlanModal.value = true
-}
-
-async function savePmPlan() {
-  savingPmPlan.value = true
-  pmPlanError.value = null
-  try {
-    if (pmPlanEditing.value) {
-      await updatePlan(pmPlanEditing.value.pm_id, pmPlanForm.value as PmPlans)
-    } else {
-      await createPlan(pmPlanForm.value as PmPlans)
-    }
-    await refreshPlans()
-    showPmPlanModal.value = false
-  } catch (e: unknown) {
-    pmPlanError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingPmPlan.value = false
-  }
-}
-
-const deletePmPlanTarget = ref<PmPlans | null>(null)
-const deletingPmPlan = ref(false)
-const showDeletePmPlanModal = computed({
-  get: () => !!deletePmPlanTarget.value,
-  set: (v) => { if (!v) deletePmPlanTarget.value = null },
-})
-
-async function confirmDeletePmPlan() {
-  if (!deletePmPlanTarget.value) return
-  deletingPmPlan.value = true
-  try {
-    await removePlan(deletePmPlanTarget.value.pm_id)
-    await refreshPlans()
-    deletePmPlanTarget.value = null
-  } finally {
-    deletingPmPlan.value = false
-  }
-}
-
-// ── PM Tasks ─────────────────────────────────────────────────
-const showTasksModal = ref(false)
-const activePmPlan = ref<PmPlans | null>(null)
-const pmTasks = ref<PmTask[]>([])
-const loadingTasks = ref(false)
-const newTaskText = ref("")
-const addingTask = ref(false)
-
-async function openTasksModal(plan: PmPlans) {
-  activePmPlan.value = plan
-  loadingTasks.value = true
-  showTasksModal.value = true
-  pmTasks.value = await getTasksByPlan(plan.pm_id)
-  loadingTasks.value = false
-}
-
-async function addTask() {
-  if (!newTaskText.value.trim() || !activePmPlan.value) return
-  addingTask.value = true
-  try {
-    const created = await createTask({ pm_id: activePmPlan.value.pm_id, task: newTaskText.value.trim() })
-    pmTasks.value = [...pmTasks.value, created]
-    newTaskText.value = ""
-  } finally {
-    addingTask.value = false
-  }
-}
-
-async function deleteTask(id: number) {
-  await removeTask(id)
-  pmTasks.value = pmTasks.value.filter((t) => t.id !== id)
-}
-
-// ── Cost Centres ──────────────────────────────────────────────
-const { data: costCentres, refresh: refreshCostCentres } = await useAsyncData("settings-cost-centres", () => getCostCentres())
-const { data: locations } = await useAsyncData("settings-locations", () => getLocations())
-const locationOptions = computed(() => (locations.value ?? []).map((l) => ({ label: l.name, value: l.location_id })))
-
-const costCentreColumns = [
-  { accessorKey: "gl_code", header: "GL Code" },
-  { accessorKey: "description", header: "Description" },
-  { id: "actions", header: "" },
-]
-
-const showCostCentreModal = ref(false)
-const costCentreEditing = ref<CostCentre | null>(null)
-const costCentreForm = ref<Partial<CostCentre>>({})
-const savingCostCentre = ref(false)
-const costCentreError = ref<string | null>(null)
-
-function openCreateCostCentre() {
-  costCentreEditing.value = null
-  costCentreForm.value = {}
-  costCentreError.value = null
-  showCostCentreModal.value = true
-}
-
-function openEditCostCentre(row: CostCentre) {
-  costCentreEditing.value = row
-  costCentreForm.value = { ...row }
-  costCentreError.value = null
-  showCostCentreModal.value = true
-}
-
-async function saveCostCentre() {
-  savingCostCentre.value = true
-  costCentreError.value = null
-  try {
-    if (costCentreEditing.value) {
-      await updateCostCentre(costCentreEditing.value.gl_code, costCentreForm.value as CostCentre)
-    } else {
-      await createCostCentre(costCentreForm.value as CostCentre)
-    }
-    await refreshCostCentres()
-    showCostCentreModal.value = false
-  } catch (e: unknown) {
-    costCentreError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingCostCentre.value = false
-  }
-}
-
-const deleteCostCentreTarget = ref<CostCentre | null>(null)
-const deletingCostCentre = ref(false)
-const showDeleteCostCentreModal = computed({
-  get: () => !!deleteCostCentreTarget.value,
-  set: (v) => { if (!v) deleteCostCentreTarget.value = null },
-})
-
-async function confirmDeleteCostCentre() {
-  if (!deleteCostCentreTarget.value) return
-  deletingCostCentre.value = true
-  try {
-    await removeCostCentre(deleteCostCentreTarget.value.gl_code)
-    await refreshCostCentres()
-    deleteCostCentreTarget.value = null
-  } finally {
-    deletingCostCentre.value = false
-  }
-}
-
-// ── Commodity Rates ───────────────────────────────────────────
-const { data: commodityRates, refresh: refreshRates } = await useAsyncData("settings-commodity-rates", () => getRates())
-
-const commodityRateColumns = [
-  { accessorKey: "effective_date", header: "Effective Date" },
-  { accessorKey: "rate_per_lb", header: "Rate ($/lb)" },
-  { accessorKey: "notes", header: "Notes" },
-  { id: "actions", header: "" },
-]
-
-const showRateModal = ref(false)
-const rateEditing = ref<CommodityRate | null>(null)
-const rateForm = ref<Partial<CommodityRate>>({})
-const savingRate = ref(false)
-const rateError = ref<string | null>(null)
-
-function openCreateRate() {
-  rateEditing.value = null
-  rateForm.value = {}
-  rateError.value = null
-  showRateModal.value = true
-}
-
-function openEditRate(row: CommodityRate) {
-  rateEditing.value = row
-  rateForm.value = { ...row }
-  rateError.value = null
-  showRateModal.value = true
-}
-
-async function saveRate() {
-  savingRate.value = true
-  rateError.value = null
-  try {
-    if (rateEditing.value?.id) {
-      await updateRate(rateEditing.value.id, rateForm.value as CommodityRate)
-    } else {
-      await createRate(rateForm.value as CommodityRate)
-    }
-    await refreshRates()
-    showRateModal.value = false
-  } catch (e: unknown) {
-    rateError.value = (e as { message?: string }).message ?? "Save failed"
-  } finally {
-    savingRate.value = false
-  }
-}
-
-const deleteRateTarget = ref<CommodityRate | null>(null)
-const deletingRate = ref(false)
-const showDeleteRateModal = computed({
-  get: () => !!deleteRateTarget.value,
-  set: (v) => { if (!v) deleteRateTarget.value = null },
-})
-
-async function confirmDeleteRate() {
-  if (!deleteRateTarget.value?.id) return
-  deletingRate.value = true
-  try {
-    await removeRate(deleteRateTarget.value.id)
-    await refreshRates()
-    deleteRateTarget.value = null
-  } finally {
-    deletingRate.value = false
-  }
-}
+const rowBtn = "flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left hover:bg-ground/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+const groupHead = "px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2"
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="mx-auto w-full max-w-5xl text-ink">
+    <div class="mb-5 max-w-3xl">
+      <h1 class="font-display text-2xl font-semibold leading-tight sm:text-[1.75rem]">{{ headline }}</h1>
+      <p v-if="subline" class="mt-0.5 text-sm text-ink-2">{{ subline }}</p>
+    </div>
 
-    <UTabs v-model="activeTab" :items="tabs">
-      <template #leading="{ item }">
-        <UIcon :name="item.icon" class="h-4 w-4" />
-      </template>
+    <div class="flex flex-col gap-4 md:flex-row md:gap-6">
+      <nav class="hidden w-56 shrink-0 md:block" aria-label="Settings">
+        <div v-for="g in groups" :key="g.group" class="mb-3">
+          <p class="px-3 pb-1 text-[13px] text-ink-2">{{ g.group }}</p>
+          <button
+            v-for="s in g.items" :key="s.id" type="button" :aria-current="view === s.id ? 'page' : undefined"
+            class="block w-full cursor-pointer border-l-2 px-3 py-1 text-left text-sm focus-visible:outline-2 focus-visible:outline-plan"
+            :class="view === s.id ? 'border-ink text-ink' : 'border-transparent text-ink-2 hover:text-ink'"
+            @click="view = s.id"
+          >
+            {{ s.label }}<span v-if="s.count != null" class="text-ink-2">, {{ s.count }}</span>
+            <span v-if="s.note" class="block text-[13px] text-attn-ink">{{ s.note.charAt(0).toUpperCase() + s.note.slice(1) }}</span>
+          </button>
+        </div>
+      </nav>
+      <USelect v-model="view" :items="viewOptions" class="w-full md:hidden" aria-label="Settings section" />
 
-      <!-- ── Holidays ── -->
-      <template #holidays>
-        <div class="mt-4 space-y-4">
-          <div class="flex justify-end">
-            <UButton leading-icon="i-heroicons-plus" @click="openCreateHoliday">Add Holiday</UButton>
+      <section class="min-w-0 flex-1" :aria-labelledby="`sec-${view}`">
+        <div class="mb-2 flex flex-wrap items-end justify-between gap-3">
+          <div class="min-w-0 max-w-xl">
+            <h2 :id="`sec-${view}`" class="font-display text-lg font-semibold">{{ section.label }}</h2>
+            <p class="text-[13px] text-ink-2">{{ section.about }}</p>
           </div>
-          <UCard>
-            <UTable :data="holidays ?? []" :columns="holidayColumns">
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-pencil" @click="openEditHoliday(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteHolidayTarget = row" />
-                </div>
-              </template>
-            </UTable>
-          </UCard>
+          <UButton v-if="isAdmin || view !== 'rate'" variant="outline" color="neutral" icon="i-heroicons-plus" @click="add">{{ addLabel }}</UButton>
         </div>
-      </template>
 
-      <!-- ── Asset Models ── -->
-      <template #asset-models>
-        <div class="mt-4 space-y-4">
-          <div class="flex justify-end">
-            <UButton leading-icon="i-heroicons-plus" @click="openCreateModel">Add Model</UButton>
-          </div>
-          <UCard>
-            <UTable :data="models ?? []" :columns="modelColumns">
-              <template #category-cell="{ row: { original: row } }">
-                <span class="capitalize">{{ row.category ?? "—" }}</span>
-              </template>
-              <template #description-cell="{ row: { original: row } }">
-                <span class="text-slate-500 dark:text-slate-400">{{ row.description ?? "—" }}</span>
-              </template>
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-eye" @click="openEditModel(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteModelTarget = row" />
-                </div>
-              </template>
-            </UTable>
-          </UCard>
-        </div>
-      </template>
-
-      <!-- ── Downtime Causes ── -->
-      <template #downtime-causes>
-        <div class="mt-4 space-y-4">
-          <div class="flex justify-end">
-            <UButton leading-icon="i-heroicons-plus" @click="openCreateCause">Add Cause</UButton>
-          </div>
-          <UCard>
-            <UTable :data="causes ?? []" :columns="causeColumns">
-              <template #active-cell="{ row: { original: row } }">
-                <UBadge :color="row.active ? 'success' : 'neutral'" variant="soft" size="xs">
-                  {{ row.active ? "Active" : "Inactive" }}
-                </UBadge>
-              </template>
-              <template #description-cell="{ row: { original: row } }">
-                <span class="text-slate-500 dark:text-slate-400">{{ row.description ?? "—" }}</span>
-              </template>
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-pencil" @click="openEditCause(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteCauseTarget = row" />
-                </div>
-              </template>
-            </UTable>
-          </UCard>
-        </div>
-      </template>
-
-      <!-- ── Downtime Factors ── -->
-      <template #downtime-factors>
-        <div class="mt-4 space-y-4">
-          <div class="flex items-center justify-between gap-3">
-            <p class="text-xs text-slate-500 dark:text-slate-400">Reasons a downtime ran longer than hands-on repair time — parts on back-order, supplier account holds, awaiting approvals. Recorded per downtime on the Downtime page.</p>
-            <UButton leading-icon="i-heroicons-plus" @click="openCreateFactorType">Add Factor</UButton>
-          </div>
-          <UCard>
-            <UTable :data="factorTypes ?? []" :columns="factorTypeColumns">
-              <template #active-cell="{ row: { original: row } }">
-                <UBadge :color="row.active ? 'success' : 'neutral'" variant="soft" size="xs">
-                  {{ row.active ? "Active" : "Inactive" }}
-                </UBadge>
-              </template>
-              <template #description-cell="{ row: { original: row } }">
-                <span class="text-slate-500 dark:text-slate-400">{{ row.description ?? "—" }}</span>
-              </template>
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-pencil" @click="openEditFactorType(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteFactorTypeTarget = row" />
-                </div>
-              </template>
-            </UTable>
-          </UCard>
-        </div>
-      </template>
-
-      <!-- ── Part Categories ── -->
-      <template #part-categories>
-        <div class="mt-4 space-y-4">
-          <div class="flex justify-end">
-            <UButton leading-icon="i-heroicons-plus" @click="openCreateCategory">Add Category</UButton>
-          </div>
-          <UCard>
-            <UTable :data="categories ?? []" :columns="categoryColumns">
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-pencil" @click="openEditCategory(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteCategoryTarget = row" />
-                </div>
-              </template>
-            </UTable>
-          </UCard>
-        </div>
-      </template>
-
-      <!-- ── Inspection Templates ── -->
-      <template #inspection-templates>
-        <div class="mt-4 space-y-4">
-          <div class="flex justify-end">
-            <UButton leading-icon="i-heroicons-plus" @click="openCreateTemplate">Add Template</UButton>
-          </div>
-          <UCard>
-            <UTable :data="templates ?? []" :columns="templateColumns">
-              <template #active-cell="{ row: { original: row } }">
-                <UBadge :color="row.active ? 'success' : 'neutral'" variant="soft" size="xs">
-                  {{ row.active ? "Active" : "Inactive" }}
-                </UBadge>
-              </template>
-              <template #asset_type-cell="{ row: { original: row } }">
-                <span class="capitalize">{{ row.asset_type }}</span>
-              </template>
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-list-bullet" @click="openItemsModal(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-pencil" @click="openEditTemplate(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteTemplateTarget = row" />
-                </div>
-              </template>
-            </UTable>
-          </UCard>
-        </div>
-      </template>
-      <!-- ── PM Plans ── -->
-      <template #pm-plans>
-        <div class="mt-4 space-y-4">
-          <div class="flex justify-end">
-            <UButton leading-icon="i-heroicons-plus" @click="openCreatePmPlan">Add PM Plan</UButton>
-          </div>
-          <UCard>
-            <UTable :data="pmPlans ?? []" :columns="pmPlanColumns">
-              <template #asset_type-cell="{ row: { original: row } }">
-                <span class="capitalize">{{ row.asset_type ?? "—" }}</span>
-              </template>
-              <template #frequency-cell="{ row: { original: row } }">
-                <span class="capitalize">{{ row.frequency?.replace(/_/g, " ") ?? "—" }}</span>
-              </template>
-              <template #trigger-cell="{ row: { original: row } }">
-                <span class="capitalize">{{ row.trigger?.replace(/_/g, " ") ?? "—" }}</span>
-              </template>
-              <template #owner-cell="{ row: { original: row } }">
-                <span class="capitalize">{{ row.owner?.replace(/_/g, " ") ?? "—" }}</span>
-              </template>
-              <template #description-cell="{ row: { original: row } }">
-                <span class="text-slate-500 dark:text-slate-400 truncate max-w-xs block">{{ row.description ?? "—" }}</span>
-              </template>
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-list-bullet" @click="openTasksModal(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-pencil" @click="openEditPmPlan(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deletePmPlanTarget = row" />
-                </div>
-              </template>
-            </UTable>
-          </UCard>
-        </div>
-      </template>
-      <!-- ── Cost Centres ── -->
-      <template #cost-centres>
-        <div class="mt-4 space-y-4">
-          <div class="flex justify-end">
-            <UButton leading-icon="i-heroicons-plus" @click="openCreateCostCentre">Add Cost Centre</UButton>
-          </div>
-          <UCard>
-            <UTable :data="costCentres ?? []" :columns="costCentreColumns">
-              <template #description-cell="{ row: { original: row } }">
-                <span class="text-slate-500 dark:text-slate-400">{{ row.description ?? "—" }}</span>
-              </template>
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-pencil" @click="openEditCostCentre(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteCostCentreTarget = row" />
-                </div>
-              </template>
-            </UTable>
-          </UCard>
-        </div>
-      </template>
-
-      <!-- ── Commodity Rates ── -->
-      <template #commodity-rates>
-        <div class="mt-4 space-y-4">
-          <div class="flex items-start justify-between">
-            <p class="text-sm text-slate-500 dark:text-slate-400 max-w-lg">Rates are stored as USD per pound. When calculating bale loss value for a downtime event, the rate in effect on that date (most recent rate with an effective date on or before the event) is used.</p>
-            <UButton leading-icon="i-heroicons-plus" @click="openCreateRate">Add Rate</UButton>
-          </div>
-          <UCard>
-            <UTable :data="commodityRates ?? []" :columns="commodityRateColumns">
-              <template #rate_per_lb-cell="{ row: { original: row } }">
-                ${{ row.rate_per_lb.toFixed(4) }}/lb
-              </template>
-              <template #notes-cell="{ row: { original: row } }">
-                <span class="text-slate-500 dark:text-slate-400">{{ row.notes ?? "—" }}</span>
-              </template>
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-pencil" @click="openEditRate(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteRateTarget = row" />
-                </div>
-              </template>
-            </UTable>
-          </UCard>
-        </div>
-      </template>
-    </UTabs>
-
-    <!-- Holiday Modal -->
-    <UModal v-model:open="showHolidayModal">
-      <template #content>
-        <div class="w-full rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ holidayEditing ? "Edit Holiday" : "Add Holiday" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showHolidayModal = false" />
-          </div>
-          <div class="space-y-4 px-6 py-5">
-            <UFormField label="Name" required>
-              <UInput v-model="holidayForm.name" placeholder="e.g. Christmas Day" class="w-full" />
-            </UFormField>
-            <UFormField label="Date" required>
-              <UInput v-model="holidayForm.holiday_date" type="date" class="w-full" />
-            </UFormField>
-          </div>
-          <UAlert v-if="holidayError" color="error" variant="soft" :description="holidayError" class="mx-6 mb-4" />
-          <div class="flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showHolidayModal = false">Cancel</UButton>
-            <UButton :loading="savingHoliday" @click="saveHoliday">Save</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Holiday Delete Modal -->
-    <UModal v-model:open="showDeleteHolidayModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Holiday</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete <strong>{{ deleteHolidayTarget?.name }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteHolidayTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingHoliday" @click="confirmDeleteHoliday">Delete</UButton>
+        <div class="rounded-md bg-panel">
+          <!-- Holidays -->
+          <template v-if="view === 'holidays'">
+            <div v-if="yearNeeded && !copyPreview" class="flex flex-wrap items-center gap-3 px-3 py-3">
+              <p class="min-w-0 flex-1 basis-64 text-sm text-attn-ink">
+                No holidays for {{ yearNeeded }} yet.
+                <template v-if="holidayYears.get(latestYear)?.length">Copy {{ latestYear }}'s {{ holidayYears.get(latestYear)!.length }} holidays to {{ yearNeeded }}, with Easter and the moving days worked out.</template>
+              </p>
+              <UButton v-if="holidayYears.get(latestYear)?.length" variant="outline" color="neutral" @click="startCopy">Copy to {{ yearNeeded }}</UButton>
             </div>
-          </template>
-        </UCard>
-      </template>
-    </UModal>
-
-    <!-- Asset Model Modal -->
-    <UModal v-model:open="showModelModal">
-      <template #content>
-        <div class="w-full max-w-2xl rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ modelEditing ? `Edit Model: ${modelEditing.model_no}` : "Add Asset Model" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showModelModal = false" />
-          </div>
-          <div class="grid grid-cols-2 gap-x-5 gap-y-4 px-6 py-5">
-            <UFormField label="Model No." required>
-              <UInput v-model="modelForm.model_no" placeholder="e.g. HSM-500" :disabled="!!modelEditing" class="w-full" />
-            </UFormField>
-            <UFormField label="Manufacturer" required>
-              <UInput v-model="modelForm.manufacturer" placeholder="e.g. HSM" class="w-full" />
-            </UFormField>
-            <UFormField label="Category">
-              <USelect v-model="modelForm.category" :items="categoryOptions" placeholder="Select category" class="w-full" />
-            </UFormField>
-            <UFormField label="Description" class="col-span-2">
-              <UTextarea v-model="modelForm.description" :rows="3" class="w-full" />
-            </UFormField>
-            <div v-if="isModelBaler" class="col-span-2 border-t border-slate-100 dark:border-slate-800 pt-4">
-              <p class="mb-3 text-sm font-medium text-slate-700 dark:text-slate-300">Baler Specifications</p>
-              <div class="grid grid-cols-2 gap-x-5 gap-y-4">
-                <UFormField label="Baler Type">
-                  <USelect v-model="modelForm.baler_type" :items="balerTypeOptions" placeholder="Select type" class="w-full" />
-                </UFormField>
-                <UFormField label="Baler Size">
-                  <USelect v-model="modelForm.baler_size" :items="balerSizeOptions" placeholder="Select size" class="w-full" />
-                </UFormField>
-                <UFormField label="Bale Weight (lb)">
-                  <UInput v-model.number="modelForm.bale_weight" type="number" class="w-full" />
-                </UFormField>
-                <UFormField label="Bale Time (min)">
-                  <UInput v-model.number="modelForm.bale_time" type="number" class="w-full" />
-                </UFormField>
-                <UFormField label="Ram Force (kN)">
-                  <UInput v-model.number="modelForm.ram_force" type="number" class="w-full" />
-                </UFormField>
-                <UFormField label="Bale Size">
-                  <UInput v-model="modelForm.bale_size" placeholder="e.g. 1200x800x700mm" class="w-full" />
-                </UFormField>
+            <div v-if="copyPreview" class="px-3 pb-3 pt-2.5">
+              <h3 class="text-sm font-medium">{{ yearNeeded ?? latestYear + 1 }}, to be added</h3>
+              <p class="text-[13px] text-ink-2">Check these against the government's list before adding them.</p>
+              <ul class="mt-2">
+                <li v-for="h in copyPreview" :key="h.name" class="flex flex-wrap items-baseline gap-x-3 border-t border-rule py-1.5 text-sm">
+                  <span class="min-w-0 flex-1">{{ h.name }}</span>
+                  <span class="text-[13px]" :class="h.check ? 'text-attn-ink' : 'text-ink-2'">{{ h.check ? "Same date, check it" : h.rule }}</span>
+                  <span class="w-28 text-right tabular-nums">{{ holidayDate(h.holiday_date) }}</span>
+                </li>
+              </ul>
+              <p v-if="copyError" class="mt-2 rounded-[4px] bg-down/10 px-3 py-2 text-sm text-down" role="alert">{{ copyError }}</p>
+              <div class="mt-2 flex justify-end gap-2">
+                <UButton variant="ghost" color="neutral" @click="copyPreview = null">Cancel</UButton>
+                <UButton :loading="copying" @click="addCopied">Add these {{ copyPreview.length }} holidays</UButton>
               </div>
             </div>
-          </div>
-          <UAlert v-if="modelError" color="error" variant="soft" :description="modelError" class="mx-6 mb-4" />
-          <div class="flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showModelModal = false">Cancel</UButton>
-            <UButton :loading="savingModel" @click="saveModel">{{ modelEditing ? "Save Changes" : "Create Model" }}</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Asset Model Delete Modal -->
-    <UModal v-model:open="showDeleteModelModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Asset Model</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete model <strong>{{ deleteModelTarget?.model_no }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteModelTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingModel" @click="confirmDeleteModel">Delete</UButton>
+            <div v-for="(y, yi) in shownYears" :key="y" :class="yi || yearNeeded || copyPreview ? 'border-t border-rule' : ''">
+              <h3 :class="groupHead">{{ y }}</h3>
+              <ul>
+                <li v-for="h in holidayYears.get(y)" :key="h.holiday_id" class="border-t border-rule">
+                  <button type="button" :class="rowBtn" @click="openHoliday(h)">
+                    <span class="min-w-0 flex-1 text-[14px]" :class="h.holiday_date < woTodayIso() ? 'text-ink-2' : ''">{{ h.name }}</span>
+                    <span class="shrink-0 text-sm tabular-nums text-ink-2">{{ holidayDate(h.holiday_date) }}{{ h.holiday_date < woTodayIso() ? ", passed" : "" }}</span>
+                  </button>
+                </li>
+              </ul>
             </div>
           </template>
-        </UCard>
-      </template>
-    </UModal>
 
-    <!-- Downtime Cause Modal -->
-    <UModal v-model:open="showCauseModal">
-      <template #content>
-        <div class="w-full rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ causeEditing ? "Edit Downtime Cause" : "Add Downtime Cause" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showCauseModal = false" />
-          </div>
-          <div class="space-y-4 px-6 py-5">
-            <UFormField label="Name" required>
-              <UInput v-model="causeForm.name" placeholder="e.g. Mechanical Failure" class="w-full" />
-            </UFormField>
-            <UFormField label="Description">
-              <UTextarea v-model="causeForm.description" :rows="3" class="w-full" />
-            </UFormField>
-            <UFormField label="Active">
-              <UToggle v-model="causeForm.active" />
-            </UFormField>
-          </div>
-          <UAlert v-if="causeError" color="error" variant="soft" :description="causeError" class="mx-6 mb-4" />
-          <div class="flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showCauseModal = false">Cancel</UButton>
-            <UButton :loading="savingCause" @click="saveCause">Save</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Downtime Cause Delete Modal -->
-    <UModal v-model:open="showDeleteCauseModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Downtime Cause</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete <strong>{{ deleteCauseTarget?.name }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteCauseTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingCause" @click="confirmDeleteCause">Delete</UButton>
+          <!-- Machine models -->
+          <template v-else-if="view === 'models'">
+            <div v-for="(g, gi) in modelGroups" :key="g.kind" :class="gi ? 'border-t border-rule' : ''">
+              <h3 :class="groupHead">{{ machineKindPlural[g.kind] ?? "Other" }}</h3>
+              <ul>
+                <li v-for="m in g.rows" :key="m.model_no" class="border-t border-rule">
+                  <button type="button" :class="rowBtn" @click="openModel(m)">
+                    <span class="min-w-0 flex-1">
+                      <span class="block text-[14px]">{{ m.manufacturer }} {{ m.model_no }}</span>
+                      <span class="block text-[13px]" :class="m.category === 'baler' && !(m.bale_time && m.bale_weight) && assetsByModel.get(m.model_no)?.length ? 'text-attn-ink' : 'text-ink-2'">{{ modelLine(m) }}</span>
+                    </span>
+                  </button>
+                </li>
+              </ul>
             </div>
           </template>
-        </UCard>
-      </template>
-    </UModal>
 
-    <!-- Downtime Factor Type Modal -->
-    <UModal v-model:open="showFactorTypeModal">
-      <template #content>
-        <div class="w-full rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ factorTypeEditing ? "Edit Downtime Factor" : "Add Downtime Factor" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showFactorTypeModal = false" />
-          </div>
-          <div class="space-y-4 px-6 py-5">
-            <UFormField label="Name" required>
-              <UInput v-model="factorTypeForm.name" placeholder="e.g. Parts unavailable / on back-order" class="w-full" />
-            </UFormField>
-            <UFormField label="Description">
-              <UTextarea v-model="factorTypeForm.description" :rows="3" class="w-full" />
-            </UFormField>
-            <UFormField label="Active">
-              <UToggle v-model="factorTypeForm.active" />
-            </UFormField>
-          </div>
-          <UAlert v-if="factorTypeError" color="error" variant="soft" :description="factorTypeError" class="mx-6 mb-4" />
-          <div class="flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showFactorTypeModal = false">Cancel</UButton>
-            <UButton :loading="savingFactorType" @click="saveFactorType">Save</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Downtime Factor Type Delete Modal -->
-    <UModal v-model:open="showDeleteFactorTypeModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Downtime Factor</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete <strong>{{ deleteFactorTypeTarget?.name }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteFactorTypeTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingFactorType" @click="confirmDeleteFactorType">Delete</UButton>
+          <!-- PM plans -->
+          <template v-else-if="view === 'plans'">
+            <div v-for="(g, gi) in planGroups" :key="g.kind" :class="gi ? 'border-t border-rule' : ''">
+              <h3 :class="groupHead">{{ machineKindPlural[g.kind] ?? "Other" }}</h3>
+              <ul>
+                <li v-for="p in g.rows" :key="p.pm_id" class="border-t border-rule">
+                  <button type="button" :class="rowBtn" @click="openPlan(p)">
+                    <span class="min-w-0 flex-1">
+                      <span class="block text-[14px]">{{ pmPlanTitle(p) }}</span>
+                      <span class="block text-[13px] text-ink-2">{{ planLine(p) }}</span>
+                      <span v-if="planWarn(p)" class="block text-[13px] text-attn-ink sm:hidden">{{ planWarn(p) }}</span>
+                    </span>
+                    <span v-if="planWarn(p)" class="hidden shrink-0 text-right text-[13px] text-attn-ink sm:block">{{ planWarn(p) }}</span>
+                  </button>
+                </li>
+              </ul>
             </div>
           </template>
-        </UCard>
-      </template>
-    </UModal>
-    <!-- Part Category Modal -->
-    <UModal v-model:open="showCategoryModal">
-      <template #content>
-        <div class="w-full rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ categoryEditing ? "Edit Category" : "Add Category" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showCategoryModal = false" />
-          </div>
-          <div class="px-6 py-5">
-            <UFormField label="Name" required>
-              <UInput v-model="categoryForm.name" placeholder="e.g. Bearings" class="w-full" />
-            </UFormField>
-          </div>
-          <UAlert v-if="categoryError" color="error" variant="soft" :description="categoryError" class="mx-6 mb-4" />
-          <div class="flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showCategoryModal = false">Cancel</UButton>
-            <UButton :loading="savingCategory" @click="saveCategory">Save</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
 
-    <!-- Part Category Delete Modal -->
-    <UModal v-model:open="showDeleteCategoryModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Part Category</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete category <strong>{{ deleteCategoryTarget?.name }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteCategoryTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingCategory" @click="confirmDeleteCategory">Delete</UButton>
+          <!-- Checklists -->
+          <template v-else-if="view === 'checklists'">
+            <div v-for="(g, gi) in checklistGroups" :key="g.kind" :class="gi ? 'border-t border-rule' : ''">
+              <h3 :class="groupHead">{{ machineKindPlural[g.kind] ?? "Other" }}</h3>
+              <ul>
+                <li v-for="t in g.rows" :key="t.id" class="border-t border-rule">
+                  <button type="button" :class="rowBtn" @click="openChecklist(t.id!)">
+                    <span class="min-w-0 flex-1" :class="t.active === false ? 'text-ink-2' : ''">
+                      <span class="block text-[14px]">{{ t.name }}</span>
+                      <span class="block text-[13px] text-ink-2">{{ finSentences([
+                        (checkFrequencyLabel[t.frequency] ?? "").replace(/^./, (c) => c.toUpperCase()),
+                        `${plural(itemsByTemplate.get(t.id) ?? 0, "question", "questions")}${criticalByTemplate.get(t.id) ? `, ${criticalByTemplate.get(t.id)} critical` : ""}`,
+                        usesByTemplate.get(t.id) ? `Used ${plural(usesByTemplate.get(t.id)!, "time", "times")}` : "Not used yet",
+                        t.active === false ? "Switched off" : "",
+                      ]) }}</span>
+                    </span>
+                  </button>
+                </li>
+              </ul>
             </div>
+            <p v-if="kindsNoChecklist.length" class="border-t border-rule px-3 py-2.5 text-sm text-attn-ink">
+              {{ kindsNoChecklist.map((k) => machineKindPlural[k]).join(" and ") }} have no checklist, so they can't be inspected here.
+            </p>
           </template>
-        </UCard>
-      </template>
-    </UModal>
-    <!-- Inspection Template Modal -->
-    <UModal v-model:open="showTemplateModal">
-      <template #content>
-        <div class="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ templateEditing ? "Edit Template" : "Add Inspection Template" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showTemplateModal = false" />
-          </div>
-          <div class="grid grid-cols-2 gap-x-5 gap-y-4 px-6 py-5">
-            <UFormField label="Name" required class="col-span-2">
-              <UInput v-model="templateForm.name" placeholder="e.g. Daily Baler Check" class="w-full" />
-            </UFormField>
-            <UFormField label="Asset Type" required>
-              <USelect v-model="templateForm.asset_type" :items="assetTypeOptions" placeholder="Select type" class="w-full" />
-            </UFormField>
-            <UFormField label="Frequency" required>
-              <USelect v-model="templateForm.frequency" :items="frequencyOptions" class="w-full" />
-            </UFormField>
-            <UFormField label="Active" class="col-span-2">
-              <UToggle v-model="templateForm.active" />
-            </UFormField>
-            <UFormField label="Notes" class="col-span-2">
-              <UTextarea v-model="templateForm.notes" :rows="2" class="w-full" />
-            </UFormField>
-          </div>
-          <UAlert v-if="templateError" color="error" variant="soft" :description="templateError" class="mx-6 mb-4" />
-          <div class="flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showTemplateModal = false">Cancel</UButton>
-            <UButton :loading="savingTemplate" @click="saveTemplate">{{ templateEditing ? "Save Changes" : "Create Template" }}</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
 
-    <!-- Template Delete Modal -->
-    <UModal v-model:open="showDeleteTemplateModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Template</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete template <strong>{{ deleteTemplateTarget?.name }}</strong>? This will also remove all its questions. This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteTemplateTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingTemplate" @click="confirmDeleteTemplate">Delete</UButton>
-            </div>
-          </template>
-        </UCard>
-      </template>
-    </UModal>
+          <!-- Causes -->
+          <ul v-else-if="view === 'causes'">
+            <li v-for="(c, i) in causeRows" :key="c.cause_id" :class="i ? 'border-t border-rule' : ''">
+              <button type="button" :class="rowBtn" @click="openCause(c)">
+                <span class="min-w-0 flex-1" :class="c.active === false ? 'text-ink-2' : ''">
+                  <span class="block text-[14px]">{{ c.name }}</span>
+                  <span v-if="c.description || c.active === false" class="block text-[13px] text-ink-2">{{ finSentences([c.active === false ? "Switched off" : "", c.description ?? ""]) }}</span>
+                </span>
+                <span class="shrink-0 text-sm tabular-nums text-ink-2">{{ stopsByCause.get(c.cause_id) ? plural(stopsByCause.get(c.cause_id)!, "stop", "stops") : "Not used" }}</span>
+              </button>
+            </li>
+          </ul>
 
-    <!-- Template Items Modal -->
-    <UModal v-model:open="showItemsModal" :ui="{ content: 'max-w-2xl' }">
-      <template #content>
-        <div class="w-full max-w-2xl rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <div>
-              <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ activeTemplate?.name }} — Questions</h3>
-              <p class="text-sm text-slate-500 dark:text-slate-400">Manage checklist items for this template</p>
-            </div>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showItemsModal = false" />
-          </div>
+          <!-- Delay reasons -->
+          <ul v-else-if="view === 'delays'">
+            <li v-for="(f, i) in factorRows" :key="f.factor_type_id" :class="i ? 'border-t border-rule' : ''">
+              <button type="button" :class="rowBtn" @click="openFactor(f)">
+                <span class="min-w-0 flex-1" :class="f.active === false ? 'text-ink-2' : ''">
+                  <span class="block text-[14px]">{{ f.name }}</span>
+                  <span v-if="f.description || f.active === false" class="block truncate text-[13px] text-ink-2">{{ finSentences([f.active === false ? "Switched off" : "", f.description ?? ""]) }}</span>
+                </span>
+                <span class="shrink-0 text-sm tabular-nums text-ink-2">{{ usesByFactor.get(f.factor_type_id) ? plural(usesByFactor.get(f.factor_type_id)!, "delay", "delays") : "Not used" }}</span>
+              </button>
+            </li>
+          </ul>
 
-          <div v-if="!showItemForm" class="p-6 space-y-4">
-            <div class="flex justify-end">
-              <UButton size="xs" leading-icon="i-heroicons-plus" @click="openCreateItem">Add Question</UButton>
-            </div>
-            <div v-if="loadingItems" class="py-8 text-center text-sm text-slate-400 dark:text-slate-500">Loading…</div>
-            <UTable v-else :data="templateItems" :columns="itemColumns">
-              <template #is_critical-cell="{ row: { original: row } }">
-                <UBadge v-if="row.is_critical" color="error" variant="soft" size="xs">Critical</UBadge>
-                <span v-else class="text-slate-400 dark:text-slate-500 text-sm">—</span>
-              </template>
-              <template #category-cell="{ row: { original: row } }">
-                <span class="text-slate-500 dark:text-slate-400">{{ row.category ?? "—" }}</span>
-              </template>
-              <template #actions-cell="{ row: { original: row } }">
-                <div class="flex items-center gap-1">
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-pencil" @click="openEditItem(row)" />
-                  <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteItem(row.id!)" />
-                </div>
-              </template>
-            </UTable>
-            <p v-if="!loadingItems && !templateItems.length" class="text-sm text-slate-400 dark:text-slate-500">No questions yet.</p>
-          </div>
-
-          <!-- Inline item form -->
-          <div v-else class="p-6 space-y-4">
-            <h4 class="font-medium text-slate-800 dark:text-slate-100">{{ itemEditing ? "Edit Question" : "New Question" }}</h4>
-            <UFormField label="Question" required>
-              <UTextarea v-model="itemForm.question" :rows="2" class="w-full" />
-            </UFormField>
-            <div class="grid grid-cols-2 gap-4">
-              <UFormField label="Category">
-                <UInput v-model="itemForm.category" placeholder="e.g. Safety, Mechanical" class="w-full" />
-              </UFormField>
-              <UFormField label="Order">
-                <UInput v-model.number="itemForm.order" type="number" class="w-full" />
-              </UFormField>
-            </div>
-            <UFormField label="Critical">
-              <UCheckbox v-model="itemForm.is_critical" label="Mark as critical item" />
-            </UFormField>
-            <UAlert v-if="itemError" color="error" variant="soft" :description="itemError" />
-            <div class="flex justify-end gap-3">
-              <UButton variant="ghost" color="neutral" @click="showItemForm = false">Cancel</UButton>
-              <UButton :loading="savingItem" @click="saveItem">Save Question</UButton>
-            </div>
-          </div>
-        </div>
-      </template>
-    </UModal>
-    <!-- PM Plan Modal -->
-    <UModal v-model:open="showPmPlanModal">
-      <template #content>
-        <div class="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ pmPlanEditing ? `Edit Plan: ${pmPlanEditing.pm_id}` : "Add PM Plan" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showPmPlanModal = false" />
-          </div>
-          <div class="grid grid-cols-2 gap-x-5 gap-y-4 px-6 py-5">
-            <UFormField label="Plan ID" required>
-              <UInput v-model="pmPlanForm.pm_id" placeholder="e.g. PM-BAL-001" :disabled="!!pmPlanEditing" class="w-full" />
-            </UFormField>
-            <UFormField label="Asset Type" required>
-              <USelect v-model="pmPlanForm.asset_type" :items="assetTypeOptionsForPm" placeholder="Select type" class="w-full" />
-            </UFormField>
-            <UFormField label="Frequency" required>
-              <USelect v-model="pmPlanForm.frequency" :items="pmFrequencyOptions" class="w-full" />
-            </UFormField>
-            <UFormField label="Trigger">
-              <USelect v-model="pmPlanForm.trigger" :items="pmTriggerOptions" class="w-full" />
-            </UFormField>
-            <UFormField label="Owner">
-              <USelect v-model="pmPlanForm.owner" :items="pmOwnerOptions" class="w-full" />
-            </UFormField>
-            <UFormField label="Description" class="col-span-2">
-              <UTextarea v-model="pmPlanForm.description" :rows="2" class="w-full" />
-            </UFormField>
-            <UFormField label="Notes" class="col-span-2">
-              <UTextarea v-model="pmPlanForm.notes" :rows="2" class="w-full" />
-            </UFormField>
-          </div>
-          <UAlert v-if="pmPlanError" color="error" variant="soft" :description="pmPlanError" class="mx-6 mb-4" />
-          <div class="flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showPmPlanModal = false">Cancel</UButton>
-            <UButton :loading="savingPmPlan" @click="savePmPlan">{{ pmPlanEditing ? "Save Changes" : "Create Plan" }}</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- PM Plan Delete Modal -->
-    <UModal v-model:open="showDeletePmPlanModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete PM Plan</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete plan <strong>{{ deletePmPlanTarget?.pm_id }}</strong>? Any asset PMs linked to this plan will lose their plan reference.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deletePmPlanTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingPmPlan" @click="confirmDeletePmPlan">Delete</UButton>
-            </div>
-          </template>
-        </UCard>
-      </template>
-    </UModal>
-
-    <!-- PM Tasks Modal -->
-    <UModal v-model:open="showTasksModal" :ui="{ content: 'max-w-lg' }">
-      <template #content>
-        <div class="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <div>
-              <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ activePmPlan?.pm_id }} — Tasks</h3>
-              <p class="text-sm text-slate-500 dark:text-slate-400">Manage the checklist of tasks for this PM plan</p>
-            </div>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showTasksModal = false" />
-          </div>
-
-          <div class="p-6 space-y-4">
-            <div class="flex gap-2">
-              <UInput v-model="newTaskText" placeholder="New task" class="w-full" @keyup.enter="addTask" />
-              <UButton :loading="addingTask" icon="i-heroicons-plus" @click="addTask">Add</UButton>
-            </div>
-            <div v-if="loadingTasks" class="py-8 text-center text-sm text-slate-400 dark:text-slate-500">Loading…</div>
-            <ul v-else class="divide-y divide-slate-100 dark:divide-slate-800">
-              <li v-for="t in pmTasks" :key="t.id" class="flex items-center justify-between py-2 text-sm">
-                <span class="text-slate-700 dark:text-slate-200">{{ t.task }}</span>
-                <UButton variant="ghost" size="xs" icon="i-heroicons-trash" color="error" @click="deleteTask(t.id!)" />
+          <!-- Part categories -->
+          <template v-else-if="view === 'categories'">
+            <p v-for="l in duplicateCats" :key="l[0].id" class="px-3 py-2.5 text-sm text-attn-ink">
+              {{ l.map((c) => `"${c.name}"`).join(" and ") }} look like the same thing. Move the parts into one, then delete the other.
+            </p>
+            <ul :class="duplicateCats.length ? 'border-t border-rule' : ''">
+              <li v-for="(c, i) in categoryRows" :key="c.id" :class="i ? 'border-t border-rule' : ''">
+                <button type="button" :class="rowBtn" @click="openCategory(c)">
+                  <span class="min-w-0 flex-1 text-[14px]">{{ c.name }}</span>
+                  <span class="shrink-0 text-sm tabular-nums" :class="duplicateCats.some((l) => l.includes(c)) ? 'text-attn-ink' : 'text-ink-2'">{{ partsByCategory.get(c.id) ? plural(partsByCategory.get(c.id)!, "part", "parts") : "Empty" }}</span>
+                </button>
               </li>
             </ul>
-            <p v-if="!loadingTasks && !pmTasks.length" class="text-sm text-slate-400 dark:text-slate-500">No tasks yet.</p>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Cost Centre Modal -->
-    <UModal v-model:open="showCostCentreModal">
-      <template #content>
-        <div class="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ costCentreEditing ? "Edit Cost Centre" : "Add Cost Centre" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showCostCentreModal = false" />
-          </div>
-          <div class="space-y-4 px-6 py-5">
-            <UFormField label="GL Code" required>
-              <UInput v-model="costCentreForm.gl_code" placeholder="e.g. 5001" :disabled="!!costCentreEditing" class="w-full" />
-            </UFormField>
-            <UFormField label="Description">
-              <UInput v-model="costCentreForm.description" placeholder="e.g. Maintenance & Repairs" class="w-full" />
-            </UFormField>
-            <UFormField label="Location">
-              <USelect v-model="costCentreForm.location_id" :items="locationOptions" placeholder="Select location" class="w-full" />
-            </UFormField>
-          </div>
-          <UAlert v-if="costCentreError" color="error" variant="soft" :description="costCentreError" class="mx-6 mb-4" />
-          <div class="flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showCostCentreModal = false">Cancel</UButton>
-            <UButton :loading="savingCostCentre" @click="saveCostCentre">{{ costCentreEditing ? "Save Changes" : "Create" }}</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
-
-    <!-- Cost Centre Delete Modal -->
-    <UModal v-model:open="showDeleteCostCentreModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Cost Centre</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete <strong>{{ deleteCostCentreTarget?.gl_code }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteCostCentreTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingCostCentre" @click="confirmDeleteCostCentre">Delete</UButton>
-            </div>
           </template>
-        </UCard>
-      </template>
-    </UModal>
 
-    <!-- Commodity Rate Modal -->
-    <UModal v-model:open="showRateModal">
-      <template #content>
-        <div class="w-full rounded-xl bg-white dark:bg-slate-900 shadow-xl">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-6 py-5">
-            <h3 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ rateEditing ? "Edit Commodity Rate" : "Add Commodity Rate" }}</h3>
-            <UButton variant="ghost" size="xs" icon="i-heroicons-x-mark" color="neutral" @click="showRateModal = false" />
-          </div>
-          <div class="space-y-4 px-6 py-5">
-            <UFormField label="Effective Date" required>
-              <UInput v-model="rateForm.effective_date" type="date" class="w-full" />
-            </UFormField>
-            <UFormField label="Rate (USD per pound)" required>
-              <UInput v-model.number="rateForm.rate_per_lb" type="number" step="0.0001" placeholder="e.g. 0.08" class="w-full" />
-            </UFormField>
-            <UFormField label="Notes">
-              <UTextarea v-model="rateForm.notes" :rows="2" placeholder="e.g. Rate increased per broker notice" class="w-full" />
-            </UFormField>
-          </div>
-          <UAlert v-if="rateError" color="error" variant="soft" :description="rateError" class="mx-6 mb-4" />
-          <div class="flex justify-end gap-3 border-t border-slate-100 dark:border-slate-800 px-6 py-4">
-            <UButton variant="ghost" color="neutral" @click="showRateModal = false">Cancel</UButton>
-            <UButton :loading="savingRate" @click="saveRate">{{ rateEditing ? "Save Changes" : "Add Rate" }}</UButton>
-          </div>
-        </div>
-      </template>
-    </UModal>
+          <!-- Cost centres -->
+          <ul v-else-if="view === 'cost-centres'">
+            <li v-for="(c, i) in costCentreRows" :key="c.gl_code" :class="i ? 'border-t border-rule' : ''">
+              <button type="button" :class="rowBtn" @click="openCostCentre(c)">
+                <span class="w-28 shrink-0 text-[14px] tabular-nums">{{ c.gl_code }}</span>
+                <span class="min-w-0 flex-1 truncate text-sm text-ink-2">{{ c.description }}</span>
+                <span class="hidden shrink-0 text-sm text-ink-2 sm:block">{{ siteName(c.location_id) }}</span>
+              </button>
+            </li>
+          </ul>
 
-    <!-- Commodity Rate Delete Modal -->
-    <UModal v-model:open="showDeleteRateModal">
-      <template #content>
-        <UCard>
-          <template #header><h3 class="font-semibold">Delete Commodity Rate</h3></template>
-          <p class="text-sm text-slate-500 dark:text-slate-400">Delete the rate effective <strong>{{ deleteRateTarget?.effective_date }}</strong>? This cannot be undone.</p>
-          <template #footer>
-            <div class="flex justify-end gap-2">
-              <UButton variant="ghost" @click="deleteRateTarget = null">Cancel</UButton>
-              <UButton color="error" :loading="deletingRate" @click="confirmDeleteRate">Delete</UButton>
+          <!-- Recycling rate -->
+          <template v-else>
+            <div v-if="currentRate" class="px-3 py-3">
+              <p class="font-display text-xl font-semibold">{{ rateText(currentRate) }}</p>
+              <p class="text-[13px] text-ink-2">{{ finSentences([`Since ${woShortDate(currentRate.effective_date, true)}`, currentRate.notes ?? ""]) }}</p>
             </div>
+            <h3 :class="[groupHead, 'border-t border-rule']">Every rate, newest first</h3>
+            <ul>
+              <li v-for="r in rateRows" :key="r.id" class="border-t border-rule">
+                <button type="button" :class="rowBtn" @click="openRate(r)">
+                  <span class="min-w-0 flex-1">
+                    <span class="block text-[14px]">{{ rateText(r) }}</span>
+                    <span v-if="r.notes" class="block truncate text-[13px] text-ink-2">{{ r.notes }}</span>
+                  </span>
+                  <span class="shrink-0 text-sm tabular-nums text-ink-2">From {{ woShortDate(r.effective_date, true) }}</span>
+                </button>
+              </li>
+            </ul>
           </template>
-        </UCard>
-      </template>
-    </UModal>
+        </div>
+      </section>
+    </div>
+
+    <SettingModal
+      v-if="rec" v-model:open="showRec" :title="rec.title" :subtitle="rec.subtitle" :note="rec.note" :fields="rec.fields" :initial="rec.initial"
+      :is-create="rec.isCreate" :add-label="rec.addLabel" :save="rec.save" :remove="rec.remove" :delete-text="rec.deleteText"
+      :block-delete="rec.blockDelete" :validate="rec.validate" @done="rec?.done()"
+    >
+      <div v-if="rec.plan" class="mt-5">
+        <h3 class="border-t border-ink pt-3 font-display text-base font-semibold">Tasks, {{ planTasks.length }}</h3>
+        <p class="text-[13px] text-ink-2">Ticked off on each work order for this plan. Changes here save straight away.</p>
+        <div v-if="!planTasks.length && planSteps.length" class="mt-2 rounded-[4px] bg-attn/15 px-3 py-2 text-sm">
+          The description has {{ planSteps.length }} numbered steps.
+          <button type="button" class="cursor-pointer text-plan underline-offset-2 hover:underline" :disabled="planTaskBusy" @click="stepsToTasks">Turn them into tasks</button>
+        </div>
+        <ol class="mt-2">
+          <li v-for="(t, i) in planTasks" :key="t.id" class="flex items-start gap-2 border-t border-rule py-1.5 text-sm">
+            <span class="w-6 shrink-0 text-right text-ink-2 tabular-nums">{{ i + 1 }}</span>
+            <span class="min-w-0 flex-1">{{ t.task }}</span>
+            <button type="button" class="shrink-0 cursor-pointer rounded-[3px] p-0.5 text-ink-2 hover:text-down focus-visible:outline-2 focus-visible:outline-plan" :aria-label="`Remove task ${i + 1}`" :disabled="planTaskBusy" @click="planTaskDo(() => removeTask(t.id!))">
+              <UIcon name="i-heroicons-x-mark" class="h-4 w-4" />
+            </button>
+          </li>
+        </ol>
+        <form class="mt-1 flex gap-2 border-t border-rule pt-2" @submit.prevent="addPlanTask">
+          <UInput v-model="newPlanTask" placeholder="Add a task" class="min-w-0 flex-1" aria-label="New task" />
+          <UButton type="submit" variant="outline" color="neutral" :loading="planTaskBusy" :disabled="!newPlanTask.trim()">Add</UButton>
+        </form>
+        <p v-if="planTaskError" class="mt-2 text-sm text-down" role="alert">{{ planTaskError }}</p>
+      </div>
+    </SettingModal>
+    <ChecklistModal v-if="checklistMounted" v-model:open="showChecklist" :template-id="checklistId" @saved="refreshTemplates(); refreshItems()" />
   </div>
 </template>

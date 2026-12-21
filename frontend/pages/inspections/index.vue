@@ -161,11 +161,11 @@ const machineOptions = computed(() => {
   return [{ label: "All machines", value: null as string | null }, ...ids.map((id) => ({ label: machine(id), value: id as string | null })).sort((a, b) => a.label.localeCompare(b.label))]
 })
 const failed = (i: Inspection) => inspFailedItems(i.id, idx.value)
-/** The result the answers give (a critical failure fails it), not the one picked by hand on older records. */
+/** The result the inspector chose; a pass with failed items reads as "items to fix". */
 function outcomeOf(i: Inspection): InspOutcome {
-  const rs = idx.value.resultsByInspection.get(i.id!) ?? []
-  if (!rs.length) return i.overall_result === "fail" ? "fail" : i.overall_result === "na" ? "na" : "pass"
-  return inspOutcome(rs.map((r) => ({ result: r.result, critical: !!(r.template_item_id != null && idx.value.itemById.get(r.template_item_id)?.is_critical) })))
+  if (i.overall_result === "fail") return "fail"
+  if (i.overall_result === "na") return "na"
+  return failed(i).length ? "pass_with_fails" : "pass"
 }
 function tileOf(i: Inspection) {
   if (!i.submitted) return "ring-1 ring-inset ring-ink-2"

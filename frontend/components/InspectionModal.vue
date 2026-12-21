@@ -84,6 +84,7 @@ async function load(id: number) {
     const i = await getOne(id)
     form.value = { ...i }
     original.value = { ...i }
+    chosen.value = (i.overall_result as Overall) ?? ""
     resetAnswers((allResults.value ?? []).filter((r) => r.inspection_id === id))
   } catch {
     loadError.value = "This inspection couldn't be loaded."
@@ -109,6 +110,27 @@ const unanswered = computed(() => items.value.length - answered.value)
 const outcome = computed(() => inspOutcome(items.value.map((i) => ({ result: answers.value[i.id!]?.result || null, critical: i.is_critical }))))
 const failedNow = computed(() => items.value.filter((i) => answers.value[i.id!]?.result === "fail"))
 
+// The answers suggest a result; the inspector makes the call. "" follows the suggestion.
+type Overall = "" | "pass" | "fail" | "na"
+const chosen = ref<Overall>("")
+const suggested = computed(() => inspOutcomeToOverall(outcome.value))
+const finalResult = computed<Inspection["overall_result"]>(() => chosen.value || suggested.value)
+const overriding = computed(() => answered.value > 0 && finalResult.value !== suggested.value)
+// A reason is needed when the call goes against the answers and was made now, not on an older record
+const reasonNeeded = computed(() => overriding.value && (isCreate.value || finalResult.value !== original.value.overall_result))
+const suggestionText = computed(() => {
+  const f = failedNow.value
+  if (outcome.value === "fail") {
+    const crit = f.filter((i) => i.is_critical)
+    return `The answers suggest Fail: ${crit.length === 1 ? "a critical item" : `${crit.length} critical items`} failed.`
+  }
+  if (outcome.value === "pass_with_fails") return `The answers suggest Pass, with ${f.length} ${f.length === 1 ? "item" : "items"} to fix.`
+  if (outcome.value === "pass") return "The answers suggest Pass."
+  if (outcome.value === "na") return "Every item is N/A, so the answers suggest N/A."
+  return ""
+})
+function choose(r: Overall) { chosen.value = r === suggested.value ? "" : r }
+
 watch([open, () => props.inspectionId], ([isOpen, id]) => {
   if (!isOpen) return
   error.value = null
@@ -122,6 +144,7 @@ watch([open, () => props.inspectionId], ([isOpen, id]) => {
     }
     if (form.value.asset_id && !form.value.template_id) form.value.template_id = templateChoices.value[0]?.id
     original.value = { ...form.value }
+    chosen.value = ""
     resetAnswers()
   } else {
     load(id)
@@ -190,13 +213,11 @@ const outcomeLine = computed(() => {
   const f = failedNow.value
   const names = f.slice(0, 2).map((i) => inspShortQuestion(i.question).toLowerCase()).join(" and ")
   const more = f.length > 2 ? ` and ${f.length - 2} more` : ""
-  switch (outcome.value) {
-    case "fail": return { text: `Failed: ${names}${more}.`, tone: "text-down" }
-    case "pass_with_fails": return { text: `Passed, with ${f.length} ${f.length === 1 ? "item" : "items"} to fix: ${names}${more}.`, tone: "text-attn-ink" }
-    case "pass": return { text: unanswered.value ? "Passing so far." : "Passed.", tone: "text-run" }
-    case "na": return { text: "Every item marked N/A.", tone: "text-ink-2" }
-    default: return { text: items.value.length ? "Not started." : "", tone: "text-ink-2" }
-  }
+  if (!answered.value) return { text: items.value.length ? "Not started." : "", tone: "text-ink-2" }
+  if (finalResult.value === "fail") return { text: f.length ? `Failed: ${names}${more}.` : "Failed.", tone: "text-down" }
+  if (finalResult.value === "na") return { text: "Result N/A.", tone: "text-ink-2" }
+  if (f.length) return { text: `Passed, with ${f.length} ${f.length === 1 ? "item" : "items"} to fix: ${names}${more}.`, tone: "text-attn-ink" }
+  return { text: unanswered.value ? "Passing so far." : "Passed.", tone: "text-run" }
 })
 const stateText = computed(() => {
   if (isCreate.value) return ""
@@ -205,7 +226,8 @@ const stateText = computed(() => {
 })
 
 // ── Saving ─────────────────────────────────────────────────────
-const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(original.value) || JSON.stringify(answers.value) !== originalAnswers.value)
+const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(original.value) || JSON.stringify(answers.value) !== originalAnswers.value
+  || (!isCreate.value && finalResult.value !== original.value.overall_result))
 
 async function persist(submit: boolean): Promise<boolean> {
   error.value = null
@@ -216,12 +238,16 @@ async function persist(submit: boolean): Promise<boolean> {
     error.value = `${unanswered.value} ${unanswered.value === 1 ? "item is" : "items are"} still unanswered. Answer ${unanswered.value === 1 ? "it" : "them"} to submit, or save this as a draft.`
     return false
   }
+  if (reasonNeeded.value && !(form.value.notes ?? "").trim()) {
+    error.value = `Add a note saying why the result is ${inspResultLabel[finalResult.value]} when the answers suggest ${inspResultLabel[suggested.value]}.`
+    return false
+  }
   saving.value = submit ? "submit" : "draft"
   try {
     const body = {
       ...form.value,
       inspection_time: form.value.inspection_time ? inspTime(form.value.inspection_time) : undefined,
-      overall_result: inspOutcomeToOverall(outcome.value),
+      overall_result: finalResult.value,
       submitted: submit || !!form.value.submitted,
       submitted_date: submit && !original.value.submitted ? new Date().toISOString() : form.value.submitted_date,
     } as Inspection
@@ -243,6 +269,7 @@ async function persist(submit: boolean): Promise<boolean> {
     currentId.value = id
     form.value = { ...saved }
     original.value = { ...saved }
+    chosen.value = (saved.overall_result as Overall) ?? ""
     originalAnswers.value = JSON.stringify(answers.value)
     emit("saved", saved)
     return true
@@ -433,8 +460,32 @@ const segOn: Record<string, string> = { pass: "bg-ink text-panel", fail: "bg-dow
                   </li>
                 </ul>
               </section>
-              <UFormField label="Notes on the machine" class="mt-4">
-                <UTextarea v-model="form.notes" :rows="2" autoresize placeholder="Runs normally, cylinder repair still pending" class="w-full" />
+              <div class="mt-5 border-t border-ink pt-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h3 class="font-display text-base font-semibold">Overall result</h3>
+                  <div class="inline-flex overflow-hidden rounded-[4px] border border-rule" role="radiogroup" aria-label="Overall result">
+                    <button
+                      v-for="r in ['pass', 'fail', 'na']" :key="r" type="button" role="radio"
+                      :aria-checked="finalResult === r"
+                      :class="[segBase, finalResult === r ? segOn[r] : segOff]"
+                      @click="choose(r as Overall)"
+                    >{{ r === "pass" && failedNow.length ? "Pass, items to fix" : inspResultLabel[r] }}</button>
+                  </div>
+                </div>
+                <p v-if="suggestionText" class="mt-1.5 text-[13px]" :class="overriding ? 'text-attn-ink' : 'text-ink-2'">
+                  {{ suggestionText }}
+                  <template v-if="overriding">
+                    You've chosen {{ inspResultLabel[finalResult] }}.
+                    <button type="button" class="cursor-pointer text-plan hover:underline" @click="chosen = ''">Use the suggestion</button>
+                  </template>
+                </p>
+              </div>
+              <UFormField
+                :label="reasonNeeded ? 'Why the result differs from the answers' : 'Notes on the machine'"
+                :required="reasonNeeded"
+                class="mt-4"
+              >
+                <UTextarea v-model="form.notes" :rows="2" autoresize :placeholder="reasonNeeded ? 'Minor weep at the tilt cylinder, baler running normally' : 'Runs normally, cylinder repair still pending'" class="w-full" />
               </UFormField>
             </template>
             <p v-else-if="form.template_id" class="mt-5 text-sm text-ink-2">This checklist has no items yet. Add them in Settings, under inspection templates.</p>
