@@ -76,6 +76,12 @@ app.add_middleware(
 )
 
 # Public
+@app.get("/api/health", include_in_schema=False)
+async def health():
+    """Lets the sign-in page say early when the server isn't answering. Says nothing else."""
+    return {"ok": True}
+
+
 app.include_router(auth_router)
 
 # Self-service endpoints: any authenticated user (must be registered before admin-gated routers)

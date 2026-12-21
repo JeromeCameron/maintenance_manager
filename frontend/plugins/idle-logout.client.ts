@@ -24,7 +24,7 @@ export default defineNuxtPlugin(() => {
 
     idleTimer = setTimeout(() => {
       showWarning.value = false
-      logout()
+      logout("idle")
     }, IDLE_MS)
   }
 

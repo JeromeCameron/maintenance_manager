@@ -48,7 +48,8 @@ export const useAuth = () => {
     }
   }
 
-  async function logout() {
+  /** Signs out. reason "idle" tells the sign-in page to say why; the current page is kept to return to. */
+  async function logout(reason?: "idle") {
     if (token.value) {
       try {
         await $fetch(`${apiBase}/auth/logout`, {
@@ -61,7 +62,11 @@ export const useAuth = () => {
     }
     token.value = null
     user.value = null
-    navigateTo("/login")
+    const route = useRoute()
+    const query: Record<string, string> = {}
+    if (reason) query.reason = reason
+    if (reason && route.path !== "/login" && route.fullPath !== "/") query.redirect = route.fullPath
+    navigateTo({ path: "/login", query })
   }
 
   // Restore user state from token on app load

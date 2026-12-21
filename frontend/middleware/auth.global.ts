@@ -6,6 +6,8 @@ export default defineNuxtRouteMiddleware(async (to) => {
   await restoreSession()
 
   if (!isAuthenticated.value) {
-    return navigateTo("/login")
+    // Remember where they were going, so signing in takes them back there
+    const back = to.fullPath !== "/" ? to.fullPath : undefined
+    return navigateTo({ path: "/login", query: back ? { redirect: back } : {} })
   }
 })

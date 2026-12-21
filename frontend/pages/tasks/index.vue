@@ -129,12 +129,15 @@ function setDate(t: Task) { openTask(t.id!) }
 async function onChanged() { lastTicked.value = null; await Promise.all([refresh(), refreshReminders()]) }
 
 // /tasks?open=9 opens that task; ?new=1 adds one (with &asset=ID or &wo=ID to say what it's about)
-onMounted(() => {
+function openFromQuery() {
   const q = route.query
   if (Number(q.open)) openTask(Number(q.open))
   else if (q.new) openTask(null, { asset_id: q.asset ? String(q.asset) : undefined, work_order_id: Number(q.wo) || undefined })
   if (q.open || q.new) router.replace({ query: { ...q, open: undefined, new: undefined, asset: undefined, wo: undefined } })
-})
+}
+onMounted(openFromQuery)
+// The header's task panel links here with ?open= while this page may already be showing
+watch(() => [route.query.open, route.query.new], ([o, n]) => { if (o || n) openFromQuery() })
 const tick = "flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full ring-1 ring-inset transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan"
 </script>
 

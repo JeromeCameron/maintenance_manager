@@ -1,33 +1,35 @@
 <script setup lang="ts">
+import type { NavCount } from "~/composables/useNavCounts"
 const route = useRoute()
 const { user, logout } = useAuth()
 const { get } = useApi()
 const { changePassword } = useUsers()
 const showIdleWarning = useState("idle_warning", () => false)
 
-// ── Task due-soon reminders (bell) ──────────────────────────────
-const { dueSoon: dueSoonTasks, isOverdue: isTaskOverdue, refresh: refreshReminders } = useTaskReminders()
+// ── Tasks button: my tasks overdue or due this week ─────────────
+const { overdue: overdueTasks, thisWeek: weekTasks, dueSoon: dueSoonTasks, refresh: refreshReminders } = useTaskReminders()
 const showReminders = ref(false)
-
 watch(showReminders, (open) => { if (open) refreshReminders() })
-
-const REMINDERS_POLL_MS = 5 * 60 * 1000 // periodic fallback between task edits/dropdown opens
+const REMINDERS_POLL_MS = 5 * 60 * 1000 // periodic fallback between task edits and panel opens
 let remindersPollHandle: ReturnType<typeof setInterval> | undefined
 onMounted(() => { remindersPollHandle = setInterval(refreshReminders, REMINDERS_POLL_MS) })
 onUnmounted(() => clearInterval(remindersPollHandle))
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-function formatDueDate(value: string | null | undefined): string {
-  if (!value) return "—"
-  const [year, month, day] = value.slice(0, 10).split("-").map(Number)
-  if (!year || !month || !day) return "—"
-  return `${String(day).padStart(2, "0")}-${MONTHS[month - 1]}-${String(year).slice(-2)}`
-}
-
 function goToTasks() {
   showReminders.value = false
   navigateTo("/tasks")
 }
+
+// ── Menu counts ─────────────────────────────────────────────────
+const { counts: navCounts } = useNavCounts()
+const { isAdmin } = useAuth()
+const countFor = (to: string): NavCount | undefined => {
+  if (to === "/tasks") {
+    const o = overdueTasks.value.length, w = weekTasks.value.length
+    return o ? { text: `${o} overdue`, tone: "attn" } : w ? { text: `${w} this week`, tone: "plain" } : undefined
+  }
+  return navCounts.value[to]
+}
+const countTone: Record<NavCount["tone"], string> = { down: "text-down", attn: "text-attn-ink", plain: "text-ink-2" }
 
 // ── Dark mode toggle ────────────────────────────────────────────
 const colorMode = useColorMode()
@@ -81,43 +83,46 @@ async function submitChangePassword() {
   }
 }
 
-const navGroups = [
+const navGroups = computed(() => [
   {
-    label: "Operations",
+    label: "",
+    items: [{ label: "Dashboard", icon: "i-heroicons-squares-2x2", to: "/" }],
+  },
+  {
+    label: "Today",
     items: [
-      { label: "Dashboard", icon: "i-heroicons-squares-2x2", to: "/" },
-      { label: "Assets", icon: "i-heroicons-cube", to: "/assets" },
-      { label: "Work Orders", icon: "i-heroicons-clipboard-document-list", to: "/work-orders" },
+      { label: "Work orders", icon: "i-heroicons-clipboard-document-list", to: "/work-orders" },
       { label: "Tasks", icon: "i-heroicons-check-circle", to: "/tasks" },
       { label: "Issues", icon: "i-heroicons-flag", to: "/issues" },
       { label: "Downtime", icon: "i-heroicons-exclamation-triangle", to: "/downtime" },
     ],
   },
   {
-    label: "Maintenance",
+    label: "Machines",
     items: [
-      { label: "PM Schedule", icon: "i-heroicons-calendar-days", to: "/maintenance" },
+      { label: "Assets", icon: "i-heroicons-cube", to: "/assets" },
+      { label: "PM schedule", icon: "i-heroicons-calendar-days", to: "/maintenance" },
       { label: "Inspections", icon: "i-heroicons-magnifying-glass", to: "/inspections" },
+      { label: "Parts", icon: "i-heroicons-archive-box", to: "/inventory" },
     ],
   },
   {
-    label: "Resources",
+    label: "Money",
     items: [
-      { label: "Parts Inventory", icon: "i-heroicons-archive-box", to: "/inventory" },
       { label: "Finance", icon: "i-heroicons-banknotes", to: "/finance" },
+      { label: "Suppliers", icon: "i-heroicons-building-storefront", to: "/suppliers" },
       { label: "Reports", icon: "i-heroicons-document-chart-bar", to: "/reports" },
     ],
   },
-  {
-    label: "Admin",
+  ...(isAdmin.value ? [{
+    label: "Setup",
     items: [
       { label: "Locations", icon: "i-heroicons-map-pin", to: "/locations" },
-      { label: "Suppliers", icon: "i-heroicons-building-storefront", to: "/suppliers" },
       { label: "Users", icon: "i-heroicons-users", to: "/users" },
       { label: "Settings", icon: "i-heroicons-cog-6-tooth", to: "/settings" },
     ],
-  },
-]
+  }] : []),
+])
 
 // ── Mobile nav ─────────────────────────────────────────────────
 // Below lg the sidebar is an off-canvas drawer opened from the top bar.
@@ -144,30 +149,18 @@ watch(() => route.fullPath, () => { mobileNavOpen.value = false })
 const isActive = (to: string) =>
   to === "/" ? route.path === "/" : route.path.startsWith(to)
 
-const pageMap: Record<string, { title: string; caption: string }> = {
-  "/assets":      { title: "Assets",      caption: "Manage and monitor your equipment fleet." },
-  "/work-orders": { title: "Work Orders", caption: "Track and manage maintenance work orders." },
-  "/tasks":       { title: "Tasks",       caption: "Track and manage assigned tasks." },
-  "/issues":      { title: "Issues",      caption: "Log and resolve reported equipment issues." },
-  "/downtime":    { title: "Downtime",    caption: "Record and analyse equipment downtime events." },
-  "/maintenance": { title: "PM Schedule", caption: "Plan and track preventative maintenance." },
-  "/inspections": { title: "Inspections", caption: "Conduct and review equipment inspections." },
-  "/inventory":   { title: "Parts Inventory", caption: "Manage parts, stock levels and transactions." },
-  "/finance":     { title: "Finance",     caption: "Purchase orders, invoices and budget tracking." },
-  "/reports":     { title: "Reports",     caption: "Generate and download operational reports." },
-  "/locations":   { title: "Locations",   caption: "Manage depots and redemption centres." },
-  "/suppliers":   { title: "Suppliers",   caption: "Manage supplier contacts and details." },
-  "/users":       { title: "Users",       caption: "Manage user accounts and permissions." },
-  "/settings":    { title: "Settings",    caption: "Configure holidays, models and system settings." },
+const pageTitles: Record<string, string> = {
+  "/assets": "Assets", "/work-orders": "Work orders", "/tasks": "Tasks", "/issues": "Issues", "/downtime": "Downtime",
+  "/maintenance": "PM schedule", "/inspections": "Inspections", "/inventory": "Parts", "/finance": "Finance",
+  "/reports": "Reports", "/locations": "Locations", "/suppliers": "Suppliers", "/users": "Users", "/settings": "Settings",
 }
-
-const pageInfo = computed(() => {
-  if (route.path === "/") return {
-    title: "Dashboard",
-    caption: new Date().toLocaleDateString("default", { weekday: "long", day: "numeric", month: "long" }),
-  }
+const todayText = woToday().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
+const todayYear = woToday().getFullYear()
+const pageTitle = computed(() => {
+  if (route.path === "/") return "Dashboard"
   const key = "/" + route.path.split("/")[1]
-  return pageMap[key] ?? { title: key.replace("/", "").replace(/-/g, " "), caption: "" }
+  const t = pageTitles[key] ?? key.slice(1).replace(/-/g, " ")
+  return t.charAt(0).toUpperCase() + t.slice(1)
 })
 </script>
 
@@ -190,13 +183,7 @@ const pageInfo = computed(() => {
 
       <!-- Brand -->
       <div class="flex h-16 shrink-0 items-center gap-3 border-b border-rule px-4">
-        <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] bg-run">
-          <UIcon name="i-heroicons-cog-6-tooth" class="h-4 w-4 text-white" />
-        </div>
-        <div class="flex-1 leading-tight">
-          <p class="font-display text-base font-semibold text-ink">Maintenance</p>
-          <p class="text-xs text-ink-2">Manager</p>
-        </div>
+        <NuxtLink to="/" class="flex-1 font-display text-lg font-semibold leading-tight text-ink focus-visible:outline-2 focus-visible:outline-plan">Maintenance Manager</NuxtLink>
         <UButton
           class="lg:hidden"
           variant="ghost"
@@ -209,27 +196,25 @@ const pageInfo = computed(() => {
       </div>
 
       <!-- Nav groups -->
-      <nav class="flex-1 overflow-y-auto space-y-3 px-3 py-3 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 dark:[&::-webkit-scrollbar-thumb]:bg-slate-700 [&::-webkit-scrollbar-track]:bg-transparent">
-        <div v-for="group in navGroups" :key="group.label">
-          <p class="mb-1 px-3 text-xs font-medium text-ink-2">
-            {{ group.label }}
-          </p>
+      <nav class="flex-1 space-y-3 overflow-y-auto px-3 py-3 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-rule [&::-webkit-scrollbar-track]:bg-transparent">
+        <div v-for="group in navGroups" :key="group.label || 'home'">
+          <p v-if="group.label" class="mb-1 px-3 text-xs text-ink-2">{{ group.label }}</p>
           <div class="space-y-0.5">
             <NuxtLink
               v-for="item in group.items"
               :key="item.to"
               :to="item.to"
-              class="group flex items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150"
-              :class="isActive(item.to)
-                ? 'bg-ink text-panel'
-                : 'text-ink-2 hover:bg-ground hover:text-ink'"
+              :aria-current="isActive(item.to) ? 'page' : undefined"
+              class="group flex items-center gap-3 rounded-[4px] px-3 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-plan"
+              :class="isActive(item.to) ? 'bg-ink text-panel' : 'text-ink-2 hover:bg-ground hover:text-ink'"
             >
-              <UIcon
-                :name="item.icon"
-                class="h-4 w-4 shrink-0"
-                :class="isActive(item.to) ? 'text-panel' : 'text-ink-2 group-hover:text-ink'"
-              />
-              {{ item.label }}
+              <UIcon :name="item.icon" class="h-4 w-4 shrink-0" />
+              <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
+              <span
+                v-if="countFor(item.to)"
+                class="shrink-0 text-[13px] tabular-nums"
+                :class="isActive(item.to) ? 'text-panel/80' : countTone[countFor(item.to)!.tone]"
+              >{{ countFor(item.to)!.text }}</span>
             </NuxtLink>
           </div>
         </div>
@@ -245,15 +230,16 @@ const pageInfo = computed(() => {
           </div>
           <div class="min-w-0 flex-1">
             <p class="truncate text-xs font-medium text-ink">{{ user?.firstname }} {{ user?.lastname }}</p>
-            <p class="text-[11px] capitalize text-ink-2">{{ user?.role }}</p>
+            <p class="text-[11px] text-ink-2">{{ userRoleLabel[user?.role ?? "user"] }}</p>
           </div>
           <UButton
             variant="ghost"
             size="xs"
             icon="i-heroicons-arrow-right-on-rectangle"
             color="neutral"
-            class="text-slate-500 hover:text-slate-900 dark:hover:text-white"
-            @click="logout"
+            aria-label="Sign out"
+            title="Sign out"
+            @click="logout()"
           />
         </div>
       </div>
@@ -350,63 +336,51 @@ const pageInfo = computed(() => {
           @click="mobileNavOpen = true"
         />
         <div class="min-w-0 flex-1">
-          <p class="truncate font-display text-lg font-semibold text-ink">{{ pageInfo.title }}</p>
-          <p v-if="pageInfo.caption" class="truncate text-xs text-ink-2">{{ pageInfo.caption }}</p>
+          <p class="truncate font-display text-lg font-semibold text-ink">{{ pageTitle }}</p>
+          <p class="truncate text-xs text-ink-2">{{ todayText }}<span class="hidden sm:inline">, {{ todayYear }}</span></p>
         </div>
         <div class="flex shrink-0 items-center gap-1 sm:gap-2">
-          <UButton
-            variant="ghost"
-            size="sm"
-            :icon="isDark ? 'i-heroicons-sun' : 'i-heroicons-moon'"
-            color="neutral"
-            :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
-            @click="isDark = !isDark"
-          />
-          <UPopover v-model:open="showReminders">
+          <ClientOnly>
+            <UButton
+              variant="ghost"
+              size="sm"
+              :icon="isDark ? 'i-heroicons-sun' : 'i-heroicons-moon'"
+              color="neutral"
+              :aria-label="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
+              :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
+              @click="isDark = !isDark"
+            />
+            <template #fallback><span class="inline-block h-8 w-8" /></template>
+          </ClientOnly>
+          <UPopover v-model:open="showReminders" :content="{ align: 'end' }">
             <button
               type="button"
-              class="relative flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              title="Task reminders"
+              class="flex h-8 cursor-pointer items-center gap-1.5 rounded-[4px] border border-rule px-2 text-sm text-ink hover:bg-ground focus-visible:outline-2 focus-visible:outline-plan"
+              :aria-label="`Your tasks, ${dueSoonTasks.length} overdue or due this week`"
             >
-              <UIcon name="i-heroicons-bell" class="h-4 w-4" />
-              <span
-                v-if="dueSoonTasks.length"
-                class="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold text-white"
-              >{{ dueSoonTasks.length }}</span>
+              <UIcon name="i-heroicons-check-circle" class="h-4 w-4 text-ink-2" />
+              <span>Tasks<template v-if="dueSoonTasks.length">, <span :class="overdueTasks.length ? 'text-attn-ink' : ''">{{ dueSoonTasks.length }}</span></template></span>
             </button>
-
             <template #content>
-              <div class="w-80 rounded-xl bg-white shadow-xl ring-1 ring-gray-200 dark:bg-slate-900 dark:ring-slate-700">
-                <div class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-slate-800">
-                  <p class="text-sm font-semibold text-slate-900 dark:text-slate-100">Task Reminders</p>
-                  <span class="text-xs text-slate-400 dark:text-slate-500">Due soon or overdue</span>
+              <div class="w-80 max-w-[calc(100vw-1.5rem)] rounded-md border border-rule bg-panel text-ink">
+                <p class="px-3 pt-2.5 text-sm font-semibold">Your tasks</p>
+                <div class="max-h-96 overflow-y-auto">
+                  <p v-if="!dueSoonTasks.length" class="px-3 pb-3 pt-1 text-sm text-ink-2">Nothing overdue or due this week.</p>
+                  <template v-for="g in [{ label: 'Overdue', rows: overdueTasks }, { label: 'This week', rows: weekTasks }]" :key="g.label">
+                    <template v-if="g.rows.length">
+                      <p class="px-3 pb-1 pt-2 text-[13px] text-ink-2">{{ g.label }}</p>
+                      <button
+                        v-for="task in g.rows" :key="task.id" type="button"
+                        class="block w-full cursor-pointer border-t border-rule px-3 py-2 text-left hover:bg-ground/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+                        @click="showReminders = false; navigateTo(`/tasks?open=${task.id}`)"
+                      >
+                        <span class="block truncate text-sm">{{ task.title }}</span>
+                        <span class="block text-[13px]" :class="g.label === 'Overdue' ? 'text-attn-ink' : 'text-ink-2'">{{ taskDueText(task) }}</span>
+                      </button>
+                    </template>
+                  </template>
                 </div>
-                <div class="max-h-80 overflow-y-auto">
-                  <div v-if="dueSoonTasks.length === 0" class="px-4 py-8 text-center text-sm text-gray-400 dark:text-slate-500">
-                    No tasks due soon.
-                  </div>
-                  <button
-                    v-for="task in dueSoonTasks"
-                    :key="task.id"
-                    type="button"
-                    class="flex w-full items-start gap-3 border-b border-gray-50 px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-blue-50/40 dark:border-slate-800 dark:hover:bg-blue-500/10"
-                    @click="goToTasks"
-                  >
-                    <span class="mt-1 h-2 w-2 shrink-0 rounded-full" :class="isTaskOverdue(task) ? 'bg-red-500' : 'bg-amber-400'" />
-                    <span class="min-w-0 flex-1">
-                      <span class="block truncate text-sm font-medium text-slate-800 dark:text-slate-100">{{ task.title }}</span>
-                      <span class="mt-0.5 flex items-center gap-1 text-xs" :class="isTaskOverdue(task) ? 'text-red-500' : 'text-amber-600 dark:text-amber-400'">
-                        <UIcon name="i-heroicons-clock" class="h-3 w-3" />
-                        {{ isTaskOverdue(task) ? 'Overdue' : 'Due' }} {{ formatDueDate(task.due_date) }}
-                      </span>
-                    </span>
-                  </button>
-                </div>
-                <div class="border-t border-gray-100 px-4 py-2.5 dark:border-slate-800">
-                  <button type="button" class="text-xs font-medium text-primary-600 hover:underline" @click="goToTasks">
-                    View all tasks
-                  </button>
-                </div>
+                <button type="button" class="block w-full cursor-pointer border-t border-rule px-3 py-2 text-left text-sm text-plan hover:underline" @click="goToTasks">Open tasks</button>
               </div>
             </template>
           </UPopover>
@@ -424,13 +398,13 @@ const pageInfo = computed(() => {
 
       <!-- Idle warning banner -->
       <Transition enter-from-class="opacity-0 -translate-y-2" enter-active-class="transition duration-200" leave-to-class="opacity-0 -translate-y-2" leave-active-class="transition duration-200">
-        <div v-if="showIdleWarning" class="flex items-center justify-between gap-4 bg-amber-500 px-6 py-2.5 text-sm font-medium text-white">
+        <div v-if="showIdleWarning" class="flex items-center justify-between gap-4 bg-attn px-4 py-2 text-sm text-ink sm:px-6">
           <div class="flex items-center gap-2">
             <UIcon name="i-heroicons-clock" class="h-4 w-4 shrink-0" />
-            <span>You've been inactive for a while. You'll be logged out in 2 minutes.</span>
+            <span>Nothing has happened for a while, so you'll be signed out in 2 minutes.</span>
           </div>
-          <UButton size="xs" color="neutral" variant="solid" class="shrink-0 !bg-white !text-amber-700 hover:!bg-amber-50" @click="showIdleWarning = false">
-            Stay logged in
+          <UButton size="xs" color="neutral" variant="solid" class="shrink-0" @click="showIdleWarning = false">
+            Stay signed in
           </UButton>
         </div>
       </Transition>
