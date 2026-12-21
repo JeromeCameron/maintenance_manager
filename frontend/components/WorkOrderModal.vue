@@ -402,6 +402,9 @@ const segOff = "text-ink-2 hover:text-ink"
               <h2 class="line-clamp-2 font-display text-[1.375rem] font-semibold leading-tight">{{ title }}</h2>
               <p v-if="subtitle && !isCreate" class="mt-0.5 text-[13px] text-ink-2">{{ subtitle }}</p>
               <p v-if="stateLine" class="mt-1 text-sm" :class="stateLine.warn ? 'text-attn-ink' : 'text-ink'">{{ stateLine.text }}</p>
+              <NuxtLink v-if="!isCreate && model3dForAsset(asset)" :to="model3dLink(model3dForAsset(asset)!, { asset: asset!.asset_id })" class="mt-1 inline-flex items-center gap-1.5 text-sm text-plan hover:underline focus-visible:outline-2 focus-visible:outline-plan" @click="open = false">
+                <UIcon name="i-heroicons-cube-transparent" class="h-4 w-4" />Troubleshoot on the 3D model
+              </NuxtLink>
             </div>
             <UButton v-if="nextStep && !completing && !loading && !loadError" :loading="saving && !completing" class="hidden shrink-0 sm:inline-flex" @click="nextStep.run()">{{ nextStep.label }}</UButton>
             <UButton variant="ghost" color="neutral" size="sm" icon="i-heroicons-x-mark" aria-label="Close" class="shrink-0" @click="open = false" />

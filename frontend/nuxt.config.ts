@@ -31,6 +31,13 @@ export default defineNuxtConfig({
         "Referrer-Policy": "strict-origin-when-cross-origin",
       },
     },
+    // The 3D models are shown inside the app's own pages, so only the app itself may frame them
+    "/3d/**": {
+      headers: {
+        "X-Frame-Options": "SAMEORIGIN",
+        "Content-Security-Policy": "frame-ancestors 'self'",
+      },
+    },
   },
 
   compatibilityDate: "2025-05-23",

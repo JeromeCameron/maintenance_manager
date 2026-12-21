@@ -150,7 +150,7 @@ const isActive = (to: string) =>
   to === "/" ? route.path === "/" : route.path.startsWith(to)
 
 const pageTitles: Record<string, string> = {
-  "/assets": "Assets", "/work-orders": "Work orders", "/tasks": "Tasks", "/issues": "Issues", "/downtime": "Downtime",
+  "/3d-models": "3D models", "/assets": "Assets", "/work-orders": "Work orders", "/tasks": "Tasks", "/issues": "Issues", "/downtime": "Downtime",
   "/maintenance": "PM schedule", "/inspections": "Inspections", "/inventory": "Parts", "/finance": "Finance",
   "/reports": "Reports", "/locations": "Locations", "/suppliers": "Suppliers", "/users": "Users", "/settings": "Settings",
 }

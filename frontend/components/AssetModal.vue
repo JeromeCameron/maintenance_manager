@@ -112,6 +112,7 @@ const openDowntime = computed(() =>
     .filter((d) => !d.end_date && d.start_date)
     .sort((a, b) => (b.start_date ?? "").localeCompare(a.start_date ?? ""))[0] ?? null)
 
+const model3d = computed(() => model3dForAsset(original.value))
 const displayName = computed(() => original.value?.alias || original.value?.asset_id || "")
 const subtitle = computed(() => {
   const a = original.value
@@ -416,6 +417,10 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
               <p class="truncate text-[13px] text-ink-2">{{ subtitle }}</p>
             </div>
             <div class="flex shrink-0 items-center gap-1.5">
+              <UButton
+                v-if="!editing && model3d" :to="model3dLink(model3d, { asset: original.asset_id })" variant="outline" color="neutral" size="sm"
+                icon="i-heroicons-cube-transparent" @click="open = false"
+              >3D model</UButton>
               <UButton v-if="!editing" variant="outline" color="neutral" size="sm" @click="startEdit">Edit details</UButton>
               <UButton variant="ghost" color="neutral" size="sm" icon="i-heroicons-x-mark" aria-label="Close" @click="open = false" />
             </div>

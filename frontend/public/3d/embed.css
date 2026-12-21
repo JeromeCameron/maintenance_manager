@@ -1,0 +1,213 @@
+/* Makes the 3D models look like the rest of Maintenance Manager.
+   Loaded after each model's own styles, so these rules win. Colour only ever encodes status. */
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600&display=swap');
+
+:root, :root[data-theme="light"] {
+  --bg: #E6E9E3;
+  --surface: #F6F7F3;
+  --fg: #1E2A2F;
+  --muted: #56646A;
+  --line: #C9CFC6;
+  --edge: #AEB7AB;
+  --accent: #1E2A2F;
+  --accent-ink: #F6F7F3;
+  --stage-a: #F6F7F3;
+  --stage-b: #D2D8CE;
+  --grid: #BEC6BA;
+  --focus: #3B5B8E;
+  --run: #2F7D5B;
+  --attn: #D99A1E;
+  --attn-ink: #8A5E00;
+  --down: #C2372B;
+  --ok: var(--run);
+  --bad: var(--down);
+  --warn: var(--attn);
+  --bale: #CFE0DE;
+  --font-display: 'Barlow Semi Condensed', 'Barlow', system-ui, sans-serif;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #151B1D;
+  --surface: #1D2427;
+  --fg: #E4E8E2;
+  --muted: #9AA6A0;
+  --line: #313B3F;
+  --edge: #46525A;
+  --accent: #E4E8E2;
+  --accent-ink: #151B1D;
+  --stage-a: #283236;
+  --stage-b: #111618;
+  --grid: #2F393D;
+  --focus: #7393C7;
+  --run: #3E9A72;
+  --attn: #E5AB35;
+  --attn-ink: #E5AB35;
+  --down: #DE4B3E;
+  --bale: #3E5553;
+  color-scheme: dark;
+}
+
+/* ---- type: sentence case, the app's display face ---- */
+html.mm *, html.mm *::before, html.mm *::after { text-transform: none !important; letter-spacing: normal !important; }
+html.mm body { font-family: 'Barlow', system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+html.mm header h1 { font: 600 1.75rem/1.15 var(--font-display); }
+html.mm .panel h2, html.mm .ctrlhead { font: 600 1.25rem/1.2 var(--font-display); }
+html.mm .info h3, html.mm .info .ih h3 { font: 600 1.4rem/1.15 var(--font-display); }
+html.mm .stat b, html.mm .mname b, html.mm .dial-val b { font-family: var(--font-display); font-weight: 600; }
+html.mm .cg h3, html.mm .sgh, html.mm .ph, html.mm .ts label, html.mm .info .check b {
+  font: 600 13px/1.3 'Barlow', system-ui, sans-serif; color: var(--muted);
+}
+html.mm :where(button, input, select, summary, a):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* ---- chrome the app already provides ---- */
+html.mm .bar, html.mm .themebtn { display: none !important; }
+html.mm-embedded header { display: none; }
+html.mm-embedded body { padding: 0; }
+html.mm-embedded .wrap { max-width: none; gap: 14px; }
+@media (min-width: 881px) { html.mm-embedded .stage { top: 0; height: max(420px, 100vh); } }
+
+/* ---- surfaces ---- */
+html.mm .panel { border: 0; border-radius: 6px; background: var(--surface); }
+html.mm .stage { border: 0; border-radius: 6px; }
+html.mm .ctrl { border-radius: 6px; }
+html.mm .hint { border-radius: 4px; border-color: var(--line); }
+html.mm .simp .inst, html.mm .tshead { border: 1px solid var(--line); border-radius: 6px; box-shadow: none; }
+html.mm .hud { border: 1px solid var(--line); border-radius: 6px; }
+html.mm .group, html.mm #partList .group, html.mm .cond, html.mm .stat { border-radius: 4px; }
+html.mm #partList .group { border-left-width: 1px; }
+html.mm #partList .group[open] { border-color: var(--edge); border-left: 3px solid var(--fg); }
+
+/* ---- buttons ---- */
+html.mm .btn, html.mm .seg button, html.mm .cst button, html.mm .stbtn, html.mm .chip {
+  border: 1px solid var(--edge); border-radius: 5px; font-weight: 500; background: var(--surface); color: var(--fg);
+}
+html.mm .btn:hover, html.mm .seg button:hover, html.mm .chip:hover, html.mm .info .chip:hover, html.mm .ts .chip:hover { background: var(--bg); color: var(--fg); }
+html.mm .btn[aria-pressed="true"], html.mm .seg button[aria-pressed="true"], html.mm .cst button[aria-pressed="true"].s0 {
+  background: var(--fg); color: var(--surface); border-color: var(--fg);
+}
+html.mm .btn.primary { background: var(--fg); color: var(--surface); border-color: var(--fg); }
+html.mm .btn.danger { background: var(--down); border-color: var(--down); color: #fff; }
+html.mm .btn.danger[aria-pressed="true"] { background: var(--surface); color: var(--down); border: 2px solid var(--down); }
+
+/* Run buttons: plain when stopped, green when running (running is a status) */
+html.mm .ctrl .run .btn { background: var(--surface); color: var(--fg); border-color: var(--edge); font-weight: 600; }
+html.mm .ctrl .run .btn:hover { background: var(--bg); }
+html.mm .ctrl .run .btn[aria-pressed="true"] { background: var(--run); color: #fff; border-color: var(--run); box-shadow: none; }
+
+/* On/off switches use the app's switch colour */
+html.mm .ctrl .sw .btns { border-color: var(--line); border-radius: 5px; overflow: hidden; }
+html.mm .ctrl .sw .btn { border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+html.mm .ctrl .sw .btn:first-child { border-top: 0; }
+html.mm .ctrl .sw .btn[aria-pressed="true"] { background: var(--surface); color: var(--fg); }
+html.mm .ctrl .sw .btn::after { background: radial-gradient(circle at 10px 50%, #fff 7px, transparent 7.5px), var(--edge); }
+html.mm .ctrl .sw .btn[aria-pressed="true"]::after { background: radial-gradient(circle at 26px 50%, #fff 7px, transparent 7.5px), var(--focus); }
+
+/* Tabs: an underline, not a filled block */
+html.mm .tabs { border-bottom: 1px solid var(--line); gap: 4px; overflow-x: auto; scrollbar-width: none; }
+html.mm .tabs button { font: 500 15px/1.2 'Barlow', system-ui, sans-serif; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+html.mm .tabs button { white-space: nowrap; padding-inline: 6px; }
+html.mm .tabs button:hover { color: var(--fg); }
+html.mm .tabs button[aria-selected="true"] { background: transparent; color: var(--fg); font-weight: 600; border-bottom-color: var(--fg); }
+
+/* ---- form fields ---- */
+html.mm select, html.mm .ts select, html.mm .psearch input {
+  border: 1px solid var(--edge); border-radius: 5px; font-weight: 500; background: var(--surface); color: var(--fg);
+}
+html.mm input[type="range"], html.mm .slider input[type="range"], html.mm .ctrl .pos .slider input[type="range"], html.mm .cond-sl input { accent-color: var(--focus); }
+html.mm .sf input, html.mm input[type="checkbox"] { accent-color: var(--fg); }
+
+/* ---- lists ---- */
+html.mm .part { border-radius: 4px; }
+html.mm .part .num { background: var(--fg); color: var(--surface); }
+html.mm .part[aria-pressed="true"] .num { background: var(--surface); color: var(--fg); }
+html.mm .sf, html.mm .tsc, html.mm .cause { border-left-width: 3px; border-radius: 4px; }
+html.mm .sf.on, html.mm .tsc.on { background: color-mix(in srgb, var(--fg) 7%, var(--surface)); border-color: var(--edge); border-left-color: var(--fg); }
+html.mm .src, html.mm .ts .src { background: color-mix(in srgb, var(--focus) 16%, var(--surface)); color: var(--focus); border-radius: 3px; font-weight: 600; }
+html.mm .src.typ, html.mm .ts .src.typ { background: var(--bg); color: var(--muted); }
+
+/* ---- notes and tips ---- */
+html.mm .ts .wait { background: var(--bg); color: var(--fg); border-radius: 4px; }
+html.mm .ts .wait b { color: var(--fg); }
+html.mm .ts .first, html.mm .info .icheck { border-left: 3px solid var(--attn); background: color-mix(in srgb, var(--attn) 12%, var(--surface)); border-radius: 0 4px 4px 0; }
+html.mm .info .ipn { border-left-width: 3px; border-radius: 0 4px 4px 0; }
+html.mm .alerts li { border-left-width: 3px; }
+
+/* ---- labels drawn over the 3D view ---- */
+html.mm .tag { background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; font: 600 1.15rem/1.2 var(--font-display); }
+html.mm .lab, html.mm .tip { background: var(--fg); color: var(--surface); border: 0; border-radius: 3px; font-weight: 500; }
+html.mm .badge { background: var(--surface); color: var(--fg); border: 1.5px solid var(--fg); font-family: 'Barlow', system-ui, sans-serif; font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+html.mm .badge.on { background: var(--fg); color: var(--surface); border-color: var(--surface); }
+html.mm .banner span { background: var(--down); border-radius: 3px; }
+html.mm .banner span.w { background: var(--attn); color: #1E2A2F; }
+
+/* ---- status colours ---- */
+html.mm .gbar { border-radius: 2px; }
+html.mm .simp .gbar i, html.mm .inst .gbar i { background: var(--run); }
+html.mm .gbar.warn i, html.mm .gbar i.hi { background: var(--down); }
+html.mm .dfill, html.mm .hud .gval { stroke: var(--run); }
+html.mm .dial.warn .dfill, html.mm .hud.warn .gval, html.mm .hud.hi .gval, html.mm .hud .gred, html.mm .hud .gnl { stroke: var(--down); }
+html.mm .hud.warn .gdig { fill: var(--down); }
+html.mm .zbar.zt { background: linear-gradient(to right, var(--run) 0 43.75%, var(--attn) 43.75% 50%, var(--down) 50% 100%); }
+html.mm .zbar.zl { background: linear-gradient(to right, var(--down) 0 50%, var(--attn) 50% 70%, var(--run) 70% 100%); }
+html.mm .tsseg i.ok { background: var(--run); }
+html.mm .tsseg i.bad { background: var(--down); }
+html.mm .cause.ok { border-left-color: var(--run); }
+html.mm .cause.bad { border-color: var(--down); border-left-color: var(--down); background: color-mix(in srgb, var(--down) 9%, var(--surface)); }
+html.mm .cst button[aria-pressed="true"].s1, html.mm .ts .stbtn.s1 { background: var(--run); border-color: var(--run); color: #fff; }
+html.mm .cst button[aria-pressed="true"].s2, html.mm .ts .stbtn.s2 { background: var(--down); border-color: var(--down); color: #fff; }
+html.mm .cst button:hover:not([aria-pressed="true"]) { background: var(--bg); }
+html.mm .cause.bad .ctext, html.mm .tshead.bad .tsstat, html.mm .tsc.bad small, html.mm .ts li.bad .ctext,
+html.mm .ts .prog.bad, html.mm .dwarn, html.mm .gt b.warn, html.mm .mname small.trip { color: var(--down); }
+html.mm .lamp { border: 0; background: var(--edge); }
+html.mm .lamp.run { background: var(--run); }
+html.mm .lamp.held { background: var(--attn); }
+html.mm .lamp.trip { background: var(--down); }
+html.mm #simBale .bl { fill: var(--bale); }
+
+/* ---- part details open under the part in the list ---- */
+html.mm #partList .info, html.mm #partList > .info {
+  display: flex; flex-direction: column; gap: 10px; margin: 2px 0 8px; padding: 12px;
+  background: var(--surface); border: 1px solid var(--edge); border-left: 3px solid var(--fg); border-radius: 0 5px 5px 0;
+}
+html.mm #partList .info[hidden] { display: none; }
+html.mm #partList .info h3 { font-size: 1.2rem; }
+html.mm #partList .info .ih small { margin-bottom: 2px; }
+html.mm #partList .info .idesc, html.mm #partList .info p { font-size: 14px; }
+
+/* ---- sorting line: controls in a side tab ---- */
+html.mm .ctrl.pane { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+html.mm .ctrl.pane .ctrlbody { display: flex; flex-direction: column; gap: 14px; padding: 0; }
+html.mm .ctrl.pane .cg { padding-top: 12px; border-top: 1px solid var(--line); }
+html.mm .ctrl.pane .cg:first-child { padding-top: 0; border-top: 0; }
+
+/* ---- links into Maintenance Manager ---- */
+html.mm .mm-wo { margin-top: 2px; align-self: flex-start; background: var(--fg); color: var(--surface); border: 1px solid var(--fg); border-radius: 5px; padding: 6px 12px; font: 600 13.5px 'Barlow', system-ui, sans-serif; cursor: pointer; }
+html.mm .mm-wo:hover { opacity: .88; }
+html.mm .mm-wo.done { background: var(--surface); color: var(--run); border-color: var(--run); cursor: default; opacity: 1; }
+html.mm .istock { padding: 10px 12px; border: 1px solid var(--line); border-radius: 5px; display: flex; flex-direction: column; gap: 6px; }
+html.mm .istock > b { font-size: 13px; font-weight: 600; color: var(--fg); }
+html.mm .istock .srow { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 14px; }
+html.mm .istock .srow span { color: var(--muted); }
+html.mm .istock .srow strong { font-weight: 600; white-space: nowrap; }
+html.mm .istock .srow strong.out { color: var(--down); }
+html.mm .istock .srow strong.low { color: var(--attn-ink); }
+html.mm .istock button { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--focus); font: 500 13.5px 'Barlow', system-ui, sans-serif; cursor: pointer; }
+html.mm .istock button:hover { text-decoration: underline; }
+
+/* ---- dark mode: pressed buttons in a quieter fill ---- */
+:root[data-theme="dark"] .btn[aria-pressed="true"], :root[data-theme="dark"] .seg button[aria-pressed="true"], :root[data-theme="dark"] .cst button[aria-pressed="true"].s0 {
+  background: #3A474D; color: var(--fg); border-color: #56646A;
+}
+:root[data-theme="dark"] .btn.primary { background: #3A474D; color: var(--fg); border-color: #56646A; }
+:root[data-theme="dark"] .mm-wo { background: #3A474D; color: var(--fg); border-color: #56646A; }
+
+/* ---- phones ---- */
+html.mm .stage.touched .hint { display: none; }
+@media (max-width: 600px) {
+  html.mm .hud { width: 104px; top: 8px; right: 8px; padding: 3px 4px 4px; }
+  html.mm .hint { left: 8px; bottom: 8px; font-size: 13px; padding: 4px 8px; }
+  html.mm .tag { font-size: 1rem; padding: 4px 10px; left: 8px; top: 8px; max-width: calc(100% - 128px); }
+  html.mm .tabs button { font-size: 14px; padding-inline: 4px; }
+}
+html.mm .ctrl.pane[hidden], html.mm .ctrlhead[hidden] { display: none; }
+html.mm-embedded #fsBtn { display: none; }

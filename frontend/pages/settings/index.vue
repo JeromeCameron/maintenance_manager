@@ -117,6 +117,7 @@ const balersNoSpec = computed(() => (models.value ?? []).filter((m) => m.categor
 function modelLine(m: AssetModel) {
   const on = assetsByModel.value.get(m.model_no) ?? []
   const bits = [on.length ? `On ${on.length > 3 ? plural(on.length, "machine", "machines") : on.join(", ")}` : "Not on any machine"]
+  if (model3dForModel(m.model_no)) bits.push("Has a 3D model")
   if (m.category === "baler") bits.push(m.bale_time && m.bale_weight ? `${m.bale_weight.toLocaleString()} lb bale every ${m.bale_time} min` : "No bale time or weight, so it isn't in baling capacity")
   return finSentences(bits)
 }

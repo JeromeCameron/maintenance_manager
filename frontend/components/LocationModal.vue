@@ -198,6 +198,9 @@ const segBase = "cursor-pointer border-l border-rule px-3 py-1 text-sm transitio
               <h2 class="font-display text-[1.375rem] font-semibold leading-tight">{{ title }}</h2>
               <p v-if="!loading && !loadError" class="mt-0.5 text-[13px] text-ink-2">{{ subtitle }}</p>
               <p v-if="!loading && !loadError && stateLine.text" class="mt-1 text-sm" :class="stateLine.tone">{{ stateLine.text }}</p>
+              <NuxtLink v-if="!isCreate && model3dForSite(currentId)" :to="model3dLink(model3dForSite(currentId)!, { site: currentId! })" class="mt-1 inline-flex items-center gap-1.5 text-sm text-plan hover:underline focus-visible:outline-2 focus-visible:outline-plan" @click="open = false">
+                <UIcon name="i-heroicons-cube-transparent" class="h-4 w-4" />{{ model3dForSite(currentId)!.title }}, 3D model
+              </NuxtLink>
             </div>
             <UButton variant="ghost" color="neutral" size="sm" icon="i-heroicons-x-mark" aria-label="Close" class="shrink-0" @click="open = false" />
           </div>
