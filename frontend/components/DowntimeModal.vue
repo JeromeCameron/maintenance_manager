@@ -53,14 +53,20 @@ const assetOptions = computed(() =>
 const causeOptions = computed(() => (causes.value ?? []).filter((c) => c.active !== false || c.cause_id === form.value.cause_id)
   .map((c) => ({ label: c.name, value: c.cause_id })))
 const factorTypeOptions = computed(() => (factorTypes.value ?? []).filter((t) => t.active).map((t) => ({ label: t.name, value: t.factor_type_id })))
+// Reka's combobox refuses items whose value is "", so "None" uses a sentinel that maps back to "" on the form.
+const NO_WORK_ORDER = "none"
 // This asset's work orders first, newest first.
 const workOrderOptions = computed(() => {
   const mine = (w: WorkOrder) => w.asset_id === form.value.asset_id
   const list = [...(workOrders.value ?? [])].sort((a, b) => Number(mine(b)) - Number(mine(a)) || (b.work_order_id ?? 0) - (a.work_order_id ?? 0))
   return [
-    { label: "None", value: "" },
+    { label: "None", value: NO_WORK_ORDER },
     ...list.map((w) => ({ label: `WO ${w.work_order_id}: ${w.description?.slice(0, 60) ?? ""}`, value: String(w.work_order_id) })),
   ]
+})
+const workOrderPick = computed({
+  get: () => form.value.work_order || NO_WORK_ORDER,
+  set: (v: string) => { form.value.work_order = v === NO_WORK_ORDER ? "" : v },
 })
 
 // ── State ──────────────────────────────────────────────────────
@@ -106,24 +112,6 @@ async function load(id: number) {
     if (!isStale()) loading.value = false
   }
 }
-
-watch([open, () => props.downtimeId], ([isOpen, id]) => {
-  if (!isOpen) return
-  error.value = null
-  loadError.value = null
-  restarting.value = false
-  confirmingDelete.value = false
-  resetFactorDraft()
-  currentId.value = id ?? null
-  if (id == null) {
-    form.value = defaultForm()
-    original.value = { ...form.value }
-    factors.value = []
-    loading.value = false
-  } else {
-    load(id)
-  }
-}, { immediate: true })
 
 // ── Header ─────────────────────────────────────────────────────
 const asset = computed(() => assetById.value.get(form.value.asset_id ?? ""))
@@ -325,6 +313,26 @@ async function confirmDelete() {
   }
 }
 
+// ── Open ───────────────────────────────────────────────────────
+// Kept last: it runs straight away when the window is mounted already open, and resets the state declared above.
+watch([open, () => props.downtimeId], ([isOpen, id]) => {
+  if (!isOpen) return
+  error.value = null
+  loadError.value = null
+  restarting.value = false
+  confirmingDelete.value = false
+  resetFactorDraft()
+  currentId.value = id ?? null
+  if (id == null) {
+    form.value = defaultForm()
+    original.value = { ...form.value }
+    factors.value = []
+    loading.value = false
+  } else {
+    load(id)
+  }
+}, { immediate: true })
+
 const segBase = "cursor-pointer border-l border-rule px-3 py-1.5 text-sm transition-colors first:border-l-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
 const segOn = "bg-ink text-panel"
 const segOff = "text-ink-2 hover:text-ink"
@@ -441,7 +449,7 @@ const barTones = ["bg-attn", "bg-attn/55"]
                 <UInput v-model="form.component_affected" placeholder="Hydraulic main cylinder" class="w-full" />
               </UFormField>
               <UFormField label="Work order">
-                <USelectMenu v-model="form.work_order" :items="workOrderOptions" value-key="value" placeholder="None" class="w-full" />
+                <USelectMenu v-model="workOrderPick" :items="workOrderOptions" value-key="value" placeholder="None" class="w-full" />
               </UFormField>
             </div>
 
