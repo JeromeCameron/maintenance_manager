@@ -83,18 +83,23 @@ export function finFyMonths(endYear: number): string[] {
 export const finMonthShort = (ym: string) => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1).toLocaleDateString("default", { month: "short" })
 export const finMonthLong = (ym: string) => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1).toLocaleDateString("default", { month: "long", year: "numeric" })
 
+/** What a cost centre is for, read from its description: the equipment type or purpose. */
+export function finCcKind(cc: { gl_code: string; description?: string }): string {
+  const d = (cc.description ?? "").toLowerCase()
+  return d.includes("forklift") ? "Forklifts"
+    : d.includes("rental") ? "Truck and equipment rental"
+    : d.includes("operational equipment") ? "Equipment repairs"
+    : d.includes("baler") ? "Balers"
+    : cc.description ?? ""
+}
+
 /**
  * A short plain name for a cost centre: "Balers, Naggo Head" rather than its long boilerplate description.
  * Falls back to the description when the kind can't be told.
  */
 export function finCcName(cc: { gl_code: string; description?: string; location_id?: number } | undefined, site?: string): string {
   if (!cc) return ""
-  const d = (cc.description ?? "").toLowerCase()
-  const kind = d.includes("forklift") ? "Forklifts"
-    : d.includes("rental") ? "Truck and equipment rental"
-    : d.includes("operational equipment") ? "Equipment repairs"
-    : d.includes("baler") ? "Balers"
-    : cc.description ?? ""
+  const kind = finCcKind(cc)
   const where = site ?? (cc.gl_code.endsWith("-OPS") ? "Operations" : "")
   return [kind, where].filter(Boolean).join(", ")
 }

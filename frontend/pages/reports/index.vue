@@ -25,13 +25,6 @@ function availabilityPct(scheduled: number, dt: number, planned = 0): number {
 const route = useRoute()
 const router = useRouter()
 const { get } = useApi()
-const colorMode = useColorMode()
-const isDark = computed(() => colorMode.value === "dark")
-const chartTheme = computed(() => ({ mode: isDark.value ? "dark" as const : "light" as const }))
-const ink = computed(() => (isDark.value ? "#E4E8E2" : "#1E2A2F"))
-const ink2 = computed(() => (isDark.value ? "#9AA6A0" : "#56646A"))
-const rule = computed(() => (isDark.value ? "#313B3F" : "#C9CFC6"))
-const plan = computed(() => (isDark.value ? "#7393C7" : "#3B5B8E"))
 const { getAll: getCommodityRates } = useCommodityRates()
 const { getPOs, getCostCentres } = useFinance()
 const { getAll: getSuppliers } = useSuppliers()
@@ -153,7 +146,6 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 // boundary are split by production hours), the same way the dashboard and the
 // monthly metrics do, so the pages agree.
 // ═══════════════════════════════════════════════════════════════
-const AVAILABILITY_TARGET = 90
 const today = new Date()
 const ymKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
 const keyToDate = (key: string) => { const [y, m] = key.split("-").map(Number); return new Date(y, m - 1, 1) }
@@ -930,7 +922,7 @@ const fyInvoices = computed(() => {
   const { from, to } = selectedFYRange.value
   return (invoices.value ?? []).filter((i) => inRange(invoiceDate(i), from, to))
 })
-// By the invoice's own location — feeds the cost-centre panel and top suppliers
+// By the invoice's own location — feeds the sentence under the headline
 const fyFilteredInvoices = computed(() =>
   fyInvoices.value.filter((i) => selectedSpendLocationId.value == null || i.location_id === selectedSpendLocationId.value))
 // By the location's GL codes — feeds the KPI cards and chart
@@ -984,19 +976,17 @@ const spendSeries = computed(() => [
   },
 ])
 
-const spendChartOptions = computed(() => ({
-  chart: { type: "line", height: 220, toolbar: { show: false }, zoom: { enabled: false }, fontFamily: "inherit", animations: { enabled: false }, background: "transparent" },
-  theme: chartTheme.value,
-  stroke: { width: [2, 2], curve: "straight", dashArray: [5, 0] },
-  markers: { size: 0, hover: { size: 4 } },
-  xaxis: { categories: spendChartMonths.value.map((m) => m.label), labels: { style: { fontSize: "11px", colors: ink2.value } }, axisBorder: { color: rule.value }, axisTicks: { show: false } },
-  yaxis: { tickAmount: 4, labels: { style: { fontSize: "11px", colors: ink2.value }, formatter: (v: number) => v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(1)}M` : v >= 1_000 ? `$${(v / 1_000).toFixed(0)}k` : `$${v.toFixed(0)}` }, min: 0 },
-  grid: { borderColor: rule.value, strokeDashArray: 0, xaxis: { lines: { show: false } }, padding: { left: 2, right: 8 } },
-  colors: [ink2.value, plan.value],
-  legend: { show: false },
-  dataLabels: { enabled: false },
-  tooltip: { shared: true, y: { formatter: (v: number | null) => (v == null ? "—" : `$${Math.round(v).toLocaleString()}`) } },
-}))
+const spendMonths = computed(() => spendChartMonths.value.map((m, i) => ({
+  label: m.label, budget: spendSeries.value[0]!.data[i] ?? 0, actual: spendSeries.value[1]!.data[i] ?? null,
+})))
+// How far through the financial year today is, in months (0 to 12)
+const fyElapsed = computed(() => {
+  const { from } = selectedFYRange.value
+  const now = new Date()
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
+  const months = (now.getFullYear() - from.getUTCFullYear()) * 12 + now.getMonth() - from.getUTCMonth() + now.getDate() / daysInMonth
+  return Math.min(12, Math.max(0, months))
+})
 
 // Cost-centre budget vs actual. An invoice's budget line is its own cost_centre_id
 // if set, falling back to invoice → PO → cost centre for older invoices that only
@@ -1014,6 +1004,46 @@ const sharedGLs = computed(() => new Set((costCentres.value ?? []).filter((c) =>
 const budgetMatchesLocation = (b: Budget, locationId: number | null) =>
   locationId == null || (b.gl_code != null && (glCodeLocationMap.value[b.gl_code] === locationId || sharedGLs.value.has(b.gl_code)))
 
+// Budget against spend by equipment type or purpose, and the GL lines in each. Counts the
+// same budgets and invoices as the headline and chart, so the rows add up to them.
+const budgetTypeRows = computed(() => {
+  const ccByGL = new Map((costCentres.value ?? []).map((c) => [c.gl_code, c]))
+  const siteName = new Map((locations.value ?? []).map((l) => [l.location_id, l.name]))
+  const inProgress = fyElapsed.value > 0 && fyElapsed.value < 12
+
+  const byLine = new Map<string, { budget: number; actual: number; toDate: number }>()
+  const lineFor = (gl?: string | null) => {
+    const key = gl || ""
+    let l = byLine.get(key)
+    if (!l) byLine.set(key, l = { budget: 0, actual: 0, toDate: 0 })
+    return l
+  }
+  for (const b of fyFilteredBudgets.value) {
+    const l = lineFor(b.gl_code)
+    const monthIndex = (new Date(b.month).getUTCMonth() + 9) % 12 // April is 0
+    l.budget += b.amount
+    l.toDate += b.amount * Math.min(1, Math.max(0, fyElapsed.value - monthIndex))
+  }
+  for (const i of fyLocationGLInvoices.value) lineFor(invoiceGL(i)).actual += i.subtotal
+
+  type Line = { gl: string; place: string; budget: number; actual: number; toDate: number | null }
+  const types = new Map<string, Line[]>()
+  for (const [gl, l] of byLine) {
+    const cc = ccByGL.get(gl)
+    const name = !gl ? "Not matched to a GL line" : (cc && finCcKind(cc)) || gl
+    const place = cc?.location_id != null ? siteName.get(cc.location_id) ?? "Unknown site" : "Operations, shared"
+    types.set(name, [...(types.get(name) ?? []), { gl, place, ...l, toDate: inProgress ? l.toDate : null }])
+  }
+  const sum = (lines: Line[], key: "budget" | "actual" | "toDate") => lines.reduce((t, l) => t + (l[key] ?? 0), 0)
+  return [...types]
+    .map(([name, lines]) => ({
+      name, budget: sum(lines, "budget"), actual: sum(lines, "actual"), toDate: inProgress ? sum(lines, "toDate") : null,
+      lines: lines.filter((l) => l.gl),
+    }))
+    .sort((a, b) => Number(b.lines.length > 0) - Number(a.lines.length > 0) || b.budget - a.budget || b.actual - a.actual)
+})
+
+// Each GL line against its budget, for the sentence under the headline
 const costCentreBreakdown = computed(() => {
   const { from, to } = selectedFYRange.value
   const budgetByGL: Record<string, number> = {}
@@ -1030,8 +1060,6 @@ const costCentreBreakdown = computed(() => {
   }
 
   const glCodes = new Set([...Object.keys(budgetByGL), ...Object.keys(actualByGL)])
-  const ccMap: Record<string, string> = {}
-  for (const c of costCentres.value ?? []) if (c.gl_code) ccMap[c.gl_code] = c.description ?? c.gl_code
 
   return [...glCodes]
     .map((gl) => {
@@ -1039,8 +1067,6 @@ const costCentreBreakdown = computed(() => {
       const actual = actualByGL[gl] ?? 0
       return {
         gl_code: gl,
-        description: ccMap[gl] ?? gl,
-        shared: sharedGLs.value.has(gl),
         budget,
         actual,
         variance: budget - actual,
@@ -1104,35 +1130,6 @@ function downloadBudgetVsActualFY() {
   const suffix = loc != null ? `-${(locations.value ?? []).find((l) => l.location_id === loc)?.name ?? loc}` : ""
   triggerDownload(`budget-vs-actual-${selectedFY.value}${suffix}.csv`, toCSV(budgetVsActualHeaders, buildBudgetVsActualRows(from, to, loc)))
 }
-
-// Top suppliers by invoice spend (selected FY)
-const supplierMap = computed(() => {
-  const m: Record<number, string> = {}
-  for (const s of suppliers.value ?? []) if (s.supplier_id != null) m[s.supplier_id] = s.name
-  return m
-})
-
-const topSuppliersBySpend = computed(() => {
-  const spend: Record<number, { total: number; count: number }> = {}
-  for (const i of fyFilteredInvoices.value) {
-    if (i.supplier_id == null) continue
-    if (!spend[i.supplier_id]) spend[i.supplier_id] = { total: 0, count: 0 }
-    spend[i.supplier_id].total += i.subtotal
-    spend[i.supplier_id].count++
-  }
-  const total = Object.values(spend).reduce((s, v) => s + v.total, 0)
-  return Object.entries(spend)
-    .map(([id, { total: t, count }]) => ({
-      id: Number(id),
-      name: supplierMap.value[Number(id)] ?? `Supplier ${id}`,
-      total: t,
-      count,
-      pct: total > 0 ? +((t / total) * 100).toFixed(1) : 0,
-    }))
-    .sort((a, b) => b.total - a.total)
-    .slice(0, 8)
-})
-
 
 const budgetHeadline = computed(() => {
   const pct = periodUtilizationPct.value
@@ -1514,73 +1511,19 @@ function downloadBuilderCsv() {
         <p class="mt-2 text-[15px] leading-relaxed text-ink-2">{{ budgetSubline }}</p>
       </div>
 
-      <div class="rounded-md border border-rule bg-panel">
-        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-5 py-3">
-          <h2 class="text-sm font-medium">Spend by month, {{ spendChartMonths[0]?.label }} to {{ spendChartMonths[spendChartMonths.length - 1]?.label }}</h2>
-          <div class="flex items-center gap-4 text-xs text-ink-2">
-            <span class="flex items-center gap-1.5"><span class="inline-block w-4 border-t-2 border-dashed border-ink-2" />Budget</span>
-            <span class="flex items-center gap-1.5"><span class="inline-block h-0.5 w-4 bg-plan" />Invoiced</span>
-          </div>
-        </div>
-        <div class="px-3 py-4">
-          <ClientOnly>
-            <apexchart type="line" height="220" :options="spendChartOptions" :series="spendSeries" />
-            <template #fallback>
-              <div class="h-[220px]" />
-            </template>
-          </ClientOnly>
-        </div>
-      </div>
+      <!-- Drawn in the browser only: it needs the real width, and the figures load after the page -->
+      <ClientOnly>
+        <BudgetBurn
+          :months="spendMonths"
+          :elapsed="fyElapsed"
+          :title="`Spend against budget, ${spendChartMonths[0]?.label} to ${spendChartMonths[spendChartMonths.length - 1]?.label}`"
+        />
+        <template #fallback>
+          <div class="h-[540px] rounded-md bg-panel" />
+        </template>
+      </ClientOnly>
 
-      <div class="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-3">
-        <div class="lg:col-span-2">
-          <div class="mb-1 flex items-end justify-between gap-3">
-            <div>
-              <h2 class="text-sm font-medium">By cost centre</h2>
-              <p class="text-xs text-ink-2">Invoices are matched to a GL code directly, or through their PO.<template v-if="selectedSpendLocationId != null"> Shared lines show their full budget.</template></p>
-            </div>
-            <UButton size="xs" color="neutral" variant="ghost" leading-icon="i-heroicons-arrow-down-tray" @click="downloadBudgetVsActualFY">CSV</UButton>
-          </div>
-          <p v-if="costCentreBreakdown.length === 0" class="border-t border-rule py-6 text-sm text-ink-2">No budget or cost-centre spend recorded in {{ selectedFY }}.</p>
-          <div v-for="cc in costCentreBreakdown" v-else :key="cc.gl_code" class="border-t border-rule py-3">
-            <div class="flex items-baseline justify-between gap-4">
-              <div class="min-w-0">
-                <p class="text-sm font-medium">{{ cc.gl_code }}<span v-if="cc.shared" class="ml-2 text-xs font-normal text-ink-2">shared</span></p>
-                <p class="truncate text-xs text-ink-2">{{ cc.description }}</p>
-              </div>
-              <div class="shrink-0 text-right text-sm tabular-nums">
-                <p>{{ fmtMoney(cc.actual) }} <span class="text-ink-2">of {{ fmtMoney(cc.budget) }}</span></p>
-                <p class="text-xs" :class="cc.variance < 0 ? 'text-down' : 'text-ink-2'">{{ cc.variance < 0 ? `${fmtMoney(-cc.variance)} over` : `${fmtMoney(cc.variance)} left` }}</p>
-              </div>
-            </div>
-            <div class="mt-2 h-1.5 overflow-hidden rounded-[2px] bg-rule/60">
-              <div
-                class="h-full"
-                :class="cc.pctUsed == null ? 'bg-down' : cc.pctUsed > 100 ? 'bg-down' : cc.pctUsed > 85 ? 'bg-attn' : 'bg-plan'"
-                :style="{ width: `${cc.pctUsed == null ? 100 : Math.min(cc.pctUsed, 100)}%` }"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <h2 class="text-sm font-medium">Where the money went</h2>
-          <p class="mb-1 text-xs text-ink-2">Suppliers by invoiced value, {{ selectedFY }}</p>
-          <p v-if="topSuppliersBySpend.length === 0" class="border-t border-rule py-6 text-sm text-ink-2">No invoices recorded in {{ selectedFY }}.</p>
-          <div v-for="(s, i) in topSuppliersBySpend" v-else :key="s.id" class="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-2 border-t border-rule py-2.5">
-            <span class="pt-px text-xs tabular-nums text-ink-2">{{ i + 1 }}</span>
-            <div class="min-w-0">
-              <p class="truncate text-sm">{{ s.name }}</p>
-              <div class="mt-1 h-1.5 rounded-[2px] bg-ink-2/40" :style="{ width: `${Math.max(2, s.pct)}%` }" />
-              <p class="mt-1 text-xs text-ink-2">{{ s.count }} {{ plural(s.count, 'invoice', 'invoices') }}</p>
-            </div>
-            <div class="text-right text-sm tabular-nums">
-              <p>{{ fmtMoney(s.total) }}</p>
-              <p class="text-xs text-ink-2">{{ s.pct }}%</p>
-            </div>
-          </div>
-        </div>
-      </div>
+      <BudgetByType :rows="budgetTypeRows" :year="selectedFY" @download="downloadBudgetVsActualFY" />
     </section>
 
     <!-- ═══════════════════════════════════════════════════════════ -->
