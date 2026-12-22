@@ -1,5 +1,28 @@
 import type { Asset, AssetScores, AssetShiftHistory, Downtime, Inspection, AssetPM, PurchaseOrder, WorkOrder } from "~/types"
 
+/** The availability every asset is measured against, in percent */
+export const AVAILABILITY_TARGET = 90
+
+export interface PerformanceMonth {
+  /** YYYY-MM */
+  month: string
+  unplanned_hours: number
+  planned_hours: number
+  /** Unplanned stoppages that began in the month */
+  stoppages: number
+  scheduled_hours: number
+  /** null when the asset wasn't scheduled to run that month */
+  availability: number | null
+}
+export interface AssetPerformance {
+  /** Oldest first; the last one is the current month, up to today */
+  months: PerformanceMonth[]
+  availability: number | null
+  unplanned_hours: number
+  planned_hours: number
+  stoppages: number
+}
+
 export function useAssets() {
   const { get, post, put, del } = useApi()
 
@@ -26,6 +49,8 @@ export function useAssets() {
   interface Availability30d { availability: number; downtime_hours: number; planned_hours: number; scheduled_hours: number }
   const getAvailability30d = (assetId: string) => get<Availability30d>(`/downtimes/availability-30d/${assetId}`)
 
+  const getPerformance = (assetId: string, months = 12) => get<AssetPerformance>(`/downtimes/performance/${assetId}?months=${months}`)
+
   // Asset Shift History
   const getShiftHistory = (assetId: string) => get<AssetShiftHistory[]>(`/assets/${assetId}/shift-history`)
   const createShiftHistory = (assetId: string, data: AssetShiftHistory) => post<AssetShiftHistory>(`/assets/${assetId}/shift-history`, data)
@@ -37,6 +62,6 @@ export function useAssets() {
     getDowntimes, getWorkOrders, getInspections, getPurchaseOrders, getAssetPMs,
     getAllScores, getScoreByAsset, createScore, updateScore, removeScore,
     getShiftHistory, createShiftHistory, updateShiftHistory, removeShiftHistory,
-    getAvailability30d,
+    getAvailability30d, getPerformance,
   }
 }

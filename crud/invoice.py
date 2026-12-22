@@ -22,6 +22,14 @@ def get_invoices_by_supplier(session: Session, supplier_id: int) -> Sequence[Inv
     ).all()
 
 
+def get_invoices_by_asset(session: Session, asset_id: str) -> Sequence[Invoice]:
+    return session.exec(
+        select(Invoice)
+        .where(Invoice.asset_id == asset_id)
+        .order_by(Invoice.invoice_date.desc().nulls_last(), Invoice.invoice_no)
+    ).all()
+
+
 def get_invoice(session: Session, id: int) -> Optional[Invoice]:
     invoice = session.get(Invoice, id)
     return invoice

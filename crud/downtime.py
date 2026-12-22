@@ -1,17 +1,20 @@
-from datetime import date, time
+from datetime import date, datetime, time, timedelta
 from typing import Optional, Sequence
 
 from sqlmodel import Session, or_, select
 
+from crud.asset import daily_hours_lookup
 from crud.utility import get_holidays
 from schema.models import (
+    Asset,
     Downtime,
     DowntimeCause,
     DowntimeFactor,
     DowntimeFactorType,
 )
-from utils.down_hours import get_production_downtime_hours
-from utils.utils import clean_update_payload
+from utils.down_hours import get_production_downtime_hours, split_downtime_by_month
+from utils.prod_metrics import availability
+from utils.utils import clean_update_payload, is_work_day, last_day_of_month, today_local
 
 
 def _parse_date(v) -> Optional[date]:
@@ -165,6 +168,70 @@ def delete_downtime(session: Session, downtime_id: int) -> bool:
     session.delete(downtime)
     session.commit()
     return True
+
+
+def get_asset_performance(session: Session, asset_id: str, months: int = 12) -> dict:
+    """Downtime and availability for one asset in each of the last ``months`` calendar
+    months, oldest first, with totals. The current month runs up to today. Hours are
+    counted in the month they were lost; a stoppage is counted in the month it began.
+    ``availability`` is None for a month the asset wasn't scheduled to run in, such as
+    one before it went into service."""
+    today = today_local()
+    holidays = {h.holiday_date for h in get_holidays(session)}
+    hours_on = daily_hours_lookup(session, asset_id)
+    asset = session.get(Asset, asset_id)
+    in_service = asset.date_in_service if asset else None
+
+    rows: dict[str, dict] = {}
+    for i in range(months - 1, -1, -1):
+        y, m = divmod(today.year * 12 + today.month - 1 - i, 12)
+        first = date(y, m + 1, 1)
+        scheduled = 0
+        d = max(first, in_service) if in_service else first
+        while d <= min(last_day_of_month(first), today):
+            if is_work_day(d, holidays):
+                scheduled += hours_on(d)
+            d += timedelta(days=1)
+        rows[first.strftime("%Y-%m")] = {
+            "unplanned_hours": 0.0, "planned_hours": 0.0, "stoppages": 0, "scheduled_hours": scheduled,
+        }
+
+    for dt in get_downtimes_by_asset(session, asset_id):
+        if dt.start_date is None:
+            continue
+        began = rows.get(dt.start_date.strftime("%Y-%m"))
+        if began and not dt.planned:
+            began["stoppages"] += 1
+        if dt.start_time is None:
+            continue
+        for seg in split_downtime_by_month(
+            session, dt.start_date, dt.start_time, dt.end_date, dt.end_time, dt.shift_asset, holidays=holidays,
+        ):
+            row = rows.get(datetime.strptime(seg["month"], "%B %Y").strftime("%Y-%m"))
+            if row:
+                row["planned_hours" if dt.planned else "unplanned_hours"] += seg["hours"]
+
+    # Overlapping stoppages can add up to more than the month; cap them, as the 30-day figure does.
+    total_scheduled = total_down = total_planned = 0.0
+    for row in rows.values():
+        planned = min(row["planned_hours"], row["scheduled_hours"])
+        down = min(row["unplanned_hours"], row["scheduled_hours"] - planned)
+        total_scheduled += row["scheduled_hours"]
+        total_planned += planned
+        total_down += down
+        row["availability"] = (
+            round(availability(row["scheduled_hours"], down, planned), 1) if row["scheduled_hours"] else None
+        )
+        row["planned_hours"] = round(row["planned_hours"], 2)
+        row["unplanned_hours"] = round(row["unplanned_hours"], 2)
+
+    return {
+        "months": [{"month": key, **row} for key, row in rows.items()],
+        "availability": round(availability(total_scheduled, total_down, total_planned), 1) if total_scheduled else None,
+        "unplanned_hours": round(sum(r["unplanned_hours"] for r in rows.values()), 2),
+        "planned_hours": round(sum(r["planned_hours"] for r in rows.values()), 2),
+        "stoppages": sum(r["stoppages"] for r in rows.values()),
+    }
 
 
 # ------------------------------------------------------------------

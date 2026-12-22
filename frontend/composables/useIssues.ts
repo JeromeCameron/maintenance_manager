@@ -1,4 +1,16 @@
-import type { Issue } from "~/types"
+import type { Issue, WorkOrder } from "~/types"
+
+/** The starting details for a work order made from an issue */
+export function workOrderFromIssue(i: Issue): Partial<WorkOrder> {
+  return {
+    asset_id: i.asset_id,
+    description: i.description.split("\n")[0]!.trim(),
+    notes: i.description.includes("\n") ? i.description : undefined,
+    priority: i.severity === "critical" || i.severity === "high" ? "High" : i.severity === "medium" ? "Medium" : "Low",
+    typ: "corrective",
+    planned: false,
+  }
+}
 
 export function useIssues() {
   const { get, post, put, del } = useApi()

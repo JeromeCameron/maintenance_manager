@@ -395,24 +395,7 @@ async def get_availability_30d(
     window_start_date = today - timedelta(days=29)  # 30 days inclusive
 
     holidays = {h.holiday_date for h in get_holidays(session)}
-    shift_history = sorted(
-        assets_crud.get_shift_history(session, asset_id),
-        key=lambda h: h.effective_from,
-        reverse=True,
-    )
-
-    asset = session.get(Asset, asset_id)
-    fallback_hours = 8
-    if asset and asset.location_id:
-        loc = session.get(Location, asset.location_id)
-        if loc and loc.shift_depot:
-            fallback_hours = 16
-
-    def daily_hours_for_date(d: date) -> int:
-        for entry in shift_history:
-            if entry.effective_from <= d:
-                return entry.daily_hours
-        return fallback_hours
+    daily_hours_for_date = assets_crud.daily_hours_lookup(session, asset_id)
 
     scheduled_hours = 0.0
     d = window_start_date
@@ -456,6 +439,15 @@ async def get_availability_30d(
         "planned_hours": round(total_planned, 2),
         "scheduled_hours": round(scheduled_hours, 2),
     }
+
+
+@router.get("/performance/{asset_id}", status_code=status.HTTP_200_OK)
+async def get_asset_performance(
+    asset_id: str,
+    months: int = Query(default=12, ge=1, le=24),
+    session: Session = Depends(get_session),
+) -> dict:
+    return downtimes.get_asset_performance(session, asset_id, months)
 
 
 @router.get("/monthly-by-asset/{asset_id}", status_code=status.HTTP_200_OK)

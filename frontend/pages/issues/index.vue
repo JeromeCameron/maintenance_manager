@@ -106,14 +106,7 @@ function openWo(id: number) { woPrefill.value = undefined; linkingIssue.value = 
 function makeWorkOrder(i: Issue) {
   linkingIssue.value = i
   woId.value = null
-  woPrefill.value = {
-    asset_id: i.asset_id,
-    description: firstLine(i.description),
-    notes: i.description.includes("\n") ? i.description : undefined,
-    priority: i.severity === "critical" || i.severity === "high" ? "High" : i.severity === "medium" ? "Medium" : "Low",
-    typ: "corrective",
-    planned: false,
-  }
+  woPrefill.value = workOrderFromIssue(i)
   showWo.value = true
 }
 async function onWoSaved(w: WorkOrder) {

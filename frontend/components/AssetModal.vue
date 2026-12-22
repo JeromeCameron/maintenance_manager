@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Asset, AssetModel, AssetScores, AssetPM, PmPlans, WorkOrder, Downtime, Inspection, Issue } from "~/types"
+import type { Asset, AssetModel, AssetScores, AssetPM, PmPlans, WorkOrder, Downtime, Inspection, Issue, Invoice } from "~/types"
 
 const props = defineProps<{ assetId: string | null }>()
 const open = defineModel<boolean>("open", { default: false })
@@ -8,7 +8,7 @@ const emit = defineEmits<{ saved: [asset: Asset]; deleted: [assetId: string] }>(
 const { isAdmin } = useAuth()
 const { getOne, update, remove, getScoreByAsset, createScore, updateScore, getWorkOrders, getDowntimes, getInspections, getAvailability30d } = useAssets()
 const { getOne: getModelOne } = useAssetModels()
-const { getByAsset: getIssuesByAsset } = useIssues()
+const { getByAsset: getIssuesByAsset, update: updateIssue } = useIssues()
 const { getAll: getLocations } = useLocations()
 const { getPMsByAsset, getPlans } = useMaintenance()
 const { criticalityTotal, getCriticalityTier, getRiskFlag } = useCriticality()
@@ -59,7 +59,7 @@ const scoreFields = [
 // ── State ──────────────────────────────────────────────────────
 const original = ref<Asset | null>(null)
 const form = ref<Partial<Asset>>({})
-const activeTab = ref<"overview" | "history" | "criticality">("overview")
+const activeTab = ref<"overview" | "performance" | "history" | "criticality">("overview")
 const loadingAsset = ref(false)
 const loadError = ref<string | null>(null)
 
@@ -81,6 +81,7 @@ const issuesData = ref<Issue[]>([])
 const pmsData = ref<AssetPM[]>([])
 const planNames = ref<Record<string, string>>({})
 const availability30d = ref<number | null>(null)
+const recordError = ref<string | null>(null)
 
 // ── Dates ──────────────────────────────────────────────────────
 function parseDay(v?: string | null): Date | null {
@@ -158,14 +159,14 @@ const tier = computed(() => (scoreTotal.value == null ? null : getCriticalityTie
 
 // ── Derived: history timeline ──────────────────────────────────
 type EventKind = "wo" | "downtime" | "inspection" | "issue"
-interface TimelineEvent { key: string; date: string; kind: EventKind; dot: string; text: string; meta?: string }
+interface TimelineEvent { key: string; id: number; date: string; kind: EventKind; dot: string; text: string; meta?: string }
 
 const timeline = computed<TimelineEvent[]>(() => {
   const ev: TimelineEvent[] = []
   for (const w of workOrdersData.value) {
     const done = closedStatuses.includes(w.status)
     ev.push({
-      key: `wo-${w.work_order_id}`, kind: "wo",
+      key: `wo-${w.work_order_id}`, id: w.work_order_id!, kind: "wo",
       date: (done ? w.date_completed : w.issue_date) ?? w.issue_date ?? "",
       dot: done ? "bg-plan" : "ring-[1.5px] ring-inset ring-plan",
       text: `WO ${w.work_order_id} ${done ? humanize(w.status).toLowerCase() : "opened"}: ${w.description || humanize(w.typ)}`,
@@ -174,7 +175,7 @@ const timeline = computed<TimelineEvent[]>(() => {
   }
   for (const d of downtimeData.value) {
     ev.push({
-      key: `dt-${d.downtime_id}`, kind: "downtime", date: d.start_date ?? "",
+      key: `dt-${d.downtime_id}`, id: d.downtime_id!, kind: "downtime", date: d.start_date ?? "",
       dot: d.planned ? "bg-ink-2" : "bg-down",
       text: `${d.planned ? "Planned stop" : "Stopped"}${d.details ? `: ${d.details}` : ""}`,
       meta: [d.downtime_hours != null ? `${d.downtime_hours.toFixed(1)} h${d.end_date ? "" : " so far"}` : null,
@@ -183,14 +184,14 @@ const timeline = computed<TimelineEvent[]>(() => {
   }
   for (const i of inspectionsData.value) {
     ev.push({
-      key: `in-${i.id}`, kind: "inspection", date: i.inspection_date,
+      key: `in-${i.id}`, id: i.id!, kind: "inspection", date: i.inspection_date,
       dot: i.overall_result === "fail" ? "bg-down" : "ring-[1.5px] ring-inset ring-ink-2",
       text: `Inspection ${i.overall_result === "pass" ? "passed" : i.overall_result === "fail" ? "failed" : "recorded"}: ${i.inspection_no}`,
     })
   }
   for (const s of issuesData.value) {
     ev.push({
-      key: `is-${s.id}`, kind: "issue", date: s.reported_at ?? "",
+      key: `is-${s.id}`, id: s.id!, kind: "issue", date: s.reported_at ?? "",
       dot: "bg-attn",
       text: `Issue reported: ${s.description}`,
       meta: `${humanize(s.severity)} severity, ${humanize(s.status).toLowerCase()}`,
@@ -233,6 +234,32 @@ const specRows = computed(() => {
 })
 
 // ── Load ───────────────────────────────────────────────────────
+/** Everything recorded against the asset */
+async function fetchRecords(asset: Asset) {
+  const id = asset.asset_id
+  const [scores, wos, downtimes, inspections, issues, model, avail, pms, plans] = await Promise.all([
+    getScoreByAsset(id).catch(() => null),
+    getWorkOrders(id).catch(() => []),
+    getDowntimes(id).catch(() => []),
+    getInspections(id).catch(() => []),
+    getIssuesByAsset(id).catch(() => []),
+    (asset.category === "baler" && asset.model_no) ? getModelOne(asset.model_no).catch(() => null) : Promise.resolve(null),
+    getAvailability30d(id).catch(() => null),
+    getPMsByAsset(id).catch(() => [] as AssetPM[]),
+    getPlans().catch(() => [] as PmPlans[]),
+  ])
+
+  scoresData.value = scores
+  workOrdersData.value = wos ?? []
+  downtimeData.value = downtimes ?? []
+  inspectionsData.value = inspections ?? []
+  issuesData.value = issues ?? []
+  modelData.value = model
+  availability30d.value = avail?.availability ?? null
+  pmsData.value = pms ?? []
+  planNames.value = Object.fromEntries((plans ?? []).map((p) => [p.pm_id, p.description || p.pm_id]))
+}
+
 async function load(id: string) {
   loadingAsset.value = true
   loadError.value = null
@@ -241,32 +268,12 @@ async function load(id: string) {
   editing.value = false
   editError.value = null
   editingScores.value = false
+  recordError.value = null
   try {
     const asset = await getOne(id)
     original.value = asset
     form.value = { ...asset }
-
-    const [scores, wos, downtimes, inspections, issues, model, avail, pms, plans] = await Promise.all([
-      getScoreByAsset(id).catch(() => null),
-      getWorkOrders(id).catch(() => []),
-      getDowntimes(id).catch(() => []),
-      getInspections(id).catch(() => []),
-      getIssuesByAsset(id).catch(() => []),
-      (asset.category === "baler" && asset.model_no) ? getModelOne(asset.model_no).catch(() => null) : Promise.resolve(null),
-      getAvailability30d(id).catch(() => null),
-      getPMsByAsset(id).catch(() => [] as AssetPM[]),
-      getPlans().catch(() => [] as PmPlans[]),
-    ])
-
-    scoresData.value = scores
-    workOrdersData.value = wos ?? []
-    downtimeData.value = downtimes ?? []
-    inspectionsData.value = inspections ?? []
-    issuesData.value = issues ?? []
-    modelData.value = model
-    availability30d.value = avail?.availability ?? null
-    pmsData.value = pms ?? []
-    planNames.value = Object.fromEntries((plans ?? []).map((p) => [p.pm_id, p.description || p.pm_id]))
+    await fetchRecords(asset)
   } catch (e: unknown) {
     loadError.value = (e as { message?: string }).message ?? "This asset couldn't be loaded."
   } finally {
@@ -279,6 +286,84 @@ watch(
   ([isOpen, id]) => { if (isOpen && id) load(id) },
   { immediate: true },
 )
+
+// ── Records opened from the history ────────────────────────────
+// Each record window is only mounted the first time one of its kind is opened.
+const record = reactive({
+  wo:         { mounted: false, open: false, id: null as number | null },
+  downtime:   { mounted: false, open: false, id: null as number | null },
+  inspection: { mounted: false, open: false, id: null as number | null },
+  issue:      { mounted: false, open: false, id: null as number | null },
+  invoice:    { mounted: false, open: false, id: null as number | null },
+  po:         { mounted: false, open: false, id: null as string | null },
+})
+const invoicePrefill = ref<Partial<Invoice> | undefined>()
+/** Goes up each time the records are refreshed, so the Performance tab follows */
+const recordsVersion = ref(0)
+const woPrefill = ref<Partial<WorkOrder> | undefined>()
+const linkingIssue = ref<Issue | null>(null)
+
+let openedFrom: HTMLElement | null = null
+
+function openRecord(kind: keyof typeof record, id: number | string | null) {
+  recordError.value = null
+  // From a row, not from a button inside another record
+  if (!Object.values(record).some((r) => r.open)) openedFrom = document.activeElement as HTMLElement | null
+  if (kind === "wo") { woPrefill.value = undefined; linkingIssue.value = null }
+  if (kind === "invoice") invoicePrefill.value = undefined
+  Object.assign(record[kind], { id, mounted: true, open: true })
+}
+/** A new work order filled from the issue; once it's saved, the issue is linked to it. */
+function makeWorkOrder(i: Issue) {
+  openRecord("wo", null)
+  linkingIssue.value = i
+  woPrefill.value = workOrderFromIssue(i)
+}
+function addInvoice(prefill: Partial<Invoice>) {
+  openRecord("invoice", null)
+  invoicePrefill.value = prefill
+}
+async function onWoSaved(w: WorkOrder) {
+  recordsChanged = true
+  const i = linkingIssue.value
+  linkingIssue.value = null
+  if (!i?.id || !w.work_order_id) return
+  try { await updateIssue(i.id, { ...i, status: "converted", work_order_id: w.work_order_id }) }
+  catch { recordError.value = `Work order ${w.work_order_id} was made, but the issue couldn't be linked to it. Open the issue and try again.` }
+  await refreshRecords()
+}
+
+// Once a changed record is closed, bring the asset up to date without losing the tab, filter or scroll position.
+// Waiting for the close matters: ending a stoppage can also set the asset running, after its own save.
+let recordsChanged = false
+const onRecordChanged = () => { recordsChanged = true }
+watch(() => Object.values(record).some((r) => r.open), (anyOpen) => {
+  if (anyOpen) return
+  if (recordsChanged) refreshRecords()
+  // Put the keyboard back on the row, once the closing window has let go of focus
+  setTimeout(() => { if (document.activeElement === document.body) openedFrom?.focus({ preventScroll: true }) }, 300)
+})
+async function refreshRecords() {
+  recordsChanged = false
+  const id = props.assetId
+  if (!id || !open.value) return
+  try {
+    const asset = await getOne(id)
+    if (props.assetId !== id) return
+    original.value = asset
+    if (!editing.value) form.value = { ...asset }
+    await fetchRecords(asset)
+    recordsVersion.value++
+    emit("saved", asset)
+    // The page underneath may list these too
+    await refreshNuxtData(["work-orders", "downtimes", "inspections", "issues"])
+  } catch {
+    recordError.value = "The change was saved, but this asset couldn't be refreshed. Close the asset and open it again."
+  }
+}
+
+const recordRow = "group -mx-2 grid w-[calc(100%+1rem)] cursor-pointer rounded-[4px] px-2 py-2 text-left text-[13px] transition-colors hover:bg-ground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plan"
+const recordEye = "mt-0.5 h-4 w-4 text-ink-2/60 group-hover:text-ink group-focus-visible:text-ink"
 
 // ── Edit details ───────────────────────────────────────────────
 const subStatusOptions = computed(() => [
@@ -413,17 +498,18 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
               aria-hidden="true"
             >{{ tileLabel }}</div>
             <div class="min-w-0 flex-1">
-              <h2 class="truncate font-display text-[1.375rem] font-semibold leading-tight">{{ displayName }}</h2>
-              <p class="truncate text-[13px] text-ink-2">{{ subtitle }}</p>
+              <h2 class="break-words font-display text-[1.375rem] sm:truncate font-semibold leading-tight">{{ displayName }}</h2>
+              <p class="break-words text-[13px] text-ink-2 sm:truncate">{{ subtitle }}</p>
             </div>
-            <div class="flex shrink-0 items-center gap-1.5">
+            <!-- Below the status on phones, so the name keeps the width -->
+            <div v-if="!editing" class="order-last flex basis-full items-center gap-1.5 sm:order-none sm:-mr-2.5 sm:shrink-0 sm:basis-auto">
               <UButton
-                v-if="!editing && model3d" :to="model3dLink(model3d, { asset: original.asset_id })" variant="outline" color="neutral" size="sm"
+                v-if="model3d" :to="model3dLink(model3d, { asset: original.asset_id })" variant="outline" color="neutral" size="sm"
                 icon="i-heroicons-cube-transparent" @click="open = false"
               >3D model</UButton>
-              <UButton v-if="!editing" variant="outline" color="neutral" size="sm" @click="startEdit">Edit details</UButton>
-              <UButton variant="ghost" color="neutral" size="sm" icon="i-heroicons-x-mark" aria-label="Close" @click="open = false" />
+              <UButton variant="outline" color="neutral" size="sm" @click="startEdit">Edit details</UButton>
             </div>
+            <UButton variant="ghost" color="neutral" size="sm" icon="i-heroicons-x-mark" aria-label="Close" class="shrink-0" @click="open = false" />
             <!-- Full width on phones, aligned under the name from sm up -->
             <p class="basis-full text-sm sm:-mt-1 sm:pl-15">
               <span class="font-medium" :class="statusSentence.tone">{{ statusSentence.lead }}</span>
@@ -513,6 +599,7 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
               <button
                 v-for="t in [
                   { value: 'overview', label: 'Overview', meta: '' },
+                  { value: 'performance', label: 'Performance', meta: '' },
                   { value: 'history', label: 'History', meta: String(timeline.length) },
                   { value: 'criticality', label: 'Criticality', meta: scoreTotal == null ? 'Not scored' : `${scoreTotal} of 12` },
                 ] as const"
@@ -525,6 +612,8 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
                 @click="activeTab = t.value"
               >{{ t.label }} <span v-if="t.meta" class="font-normal text-ink-2">{{ t.meta }}</span></button>
             </nav>
+
+            <p v-if="recordError" class="shrink-0 bg-down/10 px-5 py-2 text-[13px] text-down" role="alert">{{ recordError }}</p>
 
             <div class="min-h-0 flex-1 overflow-y-auto">
 
@@ -550,13 +639,16 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
 
                   <h3 class="mb-1 mt-5 font-display text-base font-semibold">Recent</h3>
                   <ul v-if="timeline.length">
-                    <li v-for="e in timeline.slice(0, 4)" :key="e.key" class="grid grid-cols-[3.25rem_0.5rem_minmax(0,1fr)] gap-x-2.5 border-t border-rule py-2 text-[13px]">
-                      <span class="text-ink-2">{{ fmtDay(e.date) }}</span>
-                      <span class="mt-1.5 h-2 w-2 rounded-full" :class="e.dot" aria-hidden="true" />
-                      <span class="min-w-0">
-                        <span class="block truncate" :title="e.text">{{ e.text }}</span>
-                        <span v-if="e.meta" class="block truncate text-ink-2">{{ e.meta }}</span>
-                      </span>
+                    <li v-for="e in timeline.slice(0, 4)" :key="e.key" class="border-t border-rule">
+                      <button type="button" class="grid-cols-[3.25rem_0.5rem_minmax(0,1fr)_1rem] gap-x-2.5" :class="recordRow" @click="openRecord(e.kind, e.id)">
+                        <span class="text-ink-2">{{ fmtDay(e.date) }}</span>
+                        <span class="mt-1.5 h-2 w-2 rounded-full" :class="e.dot" aria-hidden="true" />
+                        <span class="min-w-0">
+                          <span class="block truncate" :title="e.text">{{ e.text }}</span>
+                          <span v-if="e.meta" class="block truncate text-ink-2">{{ e.meta }}</span>
+                        </span>
+                        <UIcon name="i-heroicons-eye" :class="recordEye" />
+                      </button>
                     </li>
                   </ul>
                   <p v-else class="border-t border-rule py-3 text-[13px] text-ink-2">Nothing recorded for this asset yet.</p>
@@ -592,6 +684,12 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
                 </div>
               </div>
 
+              <!-- Performance -->
+              <AssetPerformance
+                v-else-if="activeTab === 'performance'" :asset-id="original.asset_id" :version="recordsVersion"
+                @open-invoice="openRecord('invoice', $event)"
+              />
+
               <!-- History -->
               <div v-else-if="activeTab === 'history'" class="px-5 py-4">
                 <div class="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter history">
@@ -606,13 +704,16 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
                   >{{ f.label }} {{ f.count }}</button>
                 </div>
                 <ul v-if="filteredTimeline.length">
-                  <li v-for="e in filteredTimeline" :key="e.key" class="grid grid-cols-[5.5rem_0.5rem_minmax(0,1fr)] gap-x-3 border-t border-rule py-2 text-[13px]">
-                    <span class="text-ink-2">{{ fmtDayYear(e.date) }}</span>
-                    <span class="mt-1.5 h-2 w-2 rounded-full" :class="e.dot" aria-hidden="true" />
-                    <span class="min-w-0">
-                      <span class="block">{{ e.text }}</span>
-                      <span v-if="e.meta" class="block text-ink-2">{{ e.meta }}</span>
-                    </span>
+                  <li v-for="e in filteredTimeline" :key="e.key" class="border-t border-rule">
+                    <button type="button" class="grid-cols-[5.5rem_0.5rem_minmax(0,1fr)_1rem] gap-x-3" :class="recordRow" @click="openRecord(e.kind, e.id)">
+                      <span class="text-ink-2">{{ fmtDayYear(e.date) }}</span>
+                      <span class="mt-1.5 h-2 w-2 rounded-full" :class="e.dot" aria-hidden="true" />
+                      <span class="min-w-0">
+                        <span class="block">{{ e.text }}</span>
+                        <span v-if="e.meta" class="block text-ink-2">{{ e.meta }}</span>
+                      </span>
+                      <UIcon name="i-heroicons-eye" :class="recordEye" />
+                    </button>
                   </li>
                 </ul>
                 <p v-else class="border-t border-rule py-3 text-[13px] text-ink-2">Nothing recorded for this asset yet.</p>
@@ -676,4 +777,20 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
       </div>
     </template>
   </UModal>
+
+  <WorkOrderModal v-if="record.wo.mounted" v-model:open="record.wo.open" :work-order-id="record.wo.id" :prefill="woPrefill" @saved="onWoSaved" @deleted="onRecordChanged" />
+  <DowntimeModal v-if="record.downtime.mounted" v-model:open="record.downtime.open" :downtime-id="record.downtime.id" @saved="onRecordChanged" @deleted="onRecordChanged" />
+  <InspectionModal v-if="record.inspection.mounted" v-model:open="record.inspection.open" :inspection-id="record.inspection.id" @saved="onRecordChanged" @deleted="onRecordChanged" />
+  <IssueModal
+    v-if="record.issue.mounted" v-model:open="record.issue.open" :issue-id="record.issue.id"
+    @saved="onRecordChanged" @deleted="onRecordChanged" @make-work-order="makeWorkOrder" @open-work-order="openRecord('wo', $event)"
+  />
+  <InvoiceModal
+    v-if="record.invoice.mounted" v-model:open="record.invoice.open" :invoice-id="record.invoice.id" :prefill="invoicePrefill"
+    @saved="onRecordChanged" @deleted="onRecordChanged" @open-po="openRecord('po', $event)" @open-work-order="openRecord('wo', $event)"
+  />
+  <PoModal
+    v-if="record.po.mounted" v-model:open="record.po.open" :po-no="record.po.id"
+    @saved="onRecordChanged" @deleted="onRecordChanged" @open-invoice="openRecord('invoice', $event)" @new-invoice="addInvoice"
+  />
 </template>

@@ -1,8 +1,10 @@
+from collections.abc import Callable
+from datetime import date
 from typing import Optional, Sequence
 
 from sqlmodel import Session, select
 
-from schema.models import Asset, AssetModel, AssetScores, AssetShiftHistory
+from schema.models import Asset, AssetModel, AssetScores, AssetShiftHistory, Location
 from utils.utils import clean_update_payload
 
 
@@ -63,6 +65,28 @@ def get_shift_history(session: Session, asset_id: str) -> Sequence[AssetShiftHis
         .where(AssetShiftHistory.asset_id == asset_id)
         .order_by(AssetShiftHistory.effective_from)
     ).all()
+
+
+def daily_hours_lookup(session: Session, asset_id: str) -> Callable[[date], int]:
+    """Return a function giving the asset's scheduled hours on a work day: from its
+    shift history where there is one, otherwise from its site's shift pattern."""
+    history = sorted(
+        get_shift_history(session, asset_id), key=lambda h: h.effective_from, reverse=True
+    )
+    fallback_hours = 8
+    asset = session.get(Asset, asset_id)
+    if asset and asset.location_id:
+        location = session.get(Location, asset.location_id)
+        if location and location.shift_depot:
+            fallback_hours = 16
+
+    def hours_on(d: date) -> int:
+        for entry in history:
+            if entry.effective_from <= d:
+                return entry.daily_hours
+        return fallback_hours
+
+    return hours_on
 
 
 def add_shift_history(session: Session, entry: AssetShiftHistory) -> AssetShiftHistory:
