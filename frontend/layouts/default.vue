@@ -162,6 +162,8 @@ const pageTitle = computed(() => {
   const t = pageTitles[key] ?? key.slice(1).replace(/-/g, " ")
   return t.charAt(0).toUpperCase() + t.slice(1)
 })
+// Low priority, so a page that sets its own title (such as a 3D model) wins.
+useHead({ title: () => `${pageTitle.value} | Maintenance Manager` }, { tagPriority: "low" })
 </script>
 
 <template>
