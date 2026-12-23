@@ -87,7 +87,7 @@ select{width:100%;padding:9px;font:600 15px var(--font-body);border:2px solid va
 .info h3{margin:0;font:800 1.6rem/1 var(--font-display);text-transform:uppercase}.info p{margin:0}
 .info .check{padding-top:10px;border-top:1px solid var(--line)}.info .check b{display:block;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-</style><link rel="stylesheet" href="embed.css"><script src="embed.js"></script>
+</style><link rel="stylesheet" href="embed.css"><link rel="stylesheet" href="section-viewer.css"><script src="embed.js"></script><script src="section-viewer.js"></script><script src="conveyor-sections.js"></script>
 </head><body>
 <div class="wrap">
 <header><div class="bar" aria-hidden="true"></div><button class="themebtn" id="themeBtn" type="button" aria-label="Switch between dark and light mode"></button>
@@ -111,21 +111,20 @@ select{width:100%;padding:9px;font:600 15px var(--font-body);border:2px solid va
 <div class="slider"><label for="speed">Simulation speed <span id="speedOut">1x</span></label><input id="speed" type="range" min="1" max="6" step="1" value="1"></div></div>
 <div class="cg"><h3>Practise a fault</h3><div class="btns">
 <button class="btn tgl" id="fJam" type="button" aria-pressed="false">Bag on pit tail shaft</button>
-<button class="btn tgl" id="fEye" type="button" aria-pressed="false">Hopper eye blocked</button>
 <button class="btn tgl" id="fBaler" type="button" aria-pressed="false">Baler waits on sensor</button>
 <button class="btn" id="tripBtn" type="button">Trip motor&hellip;</button><select id="tripSel" style="width:auto;display:none;padding:4px 8px"><option value="0">M1 Pit incline</option><option value="1">M2 Trommel</option><option value="2">M3 Picking belt</option><option value="3">M4 Incline 2</option><option value="4">M5 Baler</option></select></div></div>
 <div class="cg"><h3>Pit water</h3><div class="slider"><label for="rain">Water inflow <span id="rainOut">0%</span></label><input id="rain" type="range" min="0" max="100" value="0"></div>
 <div class="btns" style="margin-top:6px"><button class="btn tgl" id="pumpBtn" type="button" aria-pressed="false">Automatic pit pump</button><button class="btn" id="bailBtn" type="button">Bail with bucket</button></div></div>
 <div class="cg"><h3>Housekeeping</h3><div class="btns"><button class="btn" id="refillBtn" type="button">Refill bottle pile</button><button class="btn" id="binBtn" type="button">Empty all bins</button><button class="btn" id="ejectBtn" type="button">Tie and eject bale</button></div></div>
 <div class="cg"><h3>Display</h3><div class="btns"><button class="btn tgl" id="xrayBtn" type="button" aria-pressed="false">See inside</button><button class="btn tgl" id="labBtn" type="button" aria-pressed="false">Labels</button><button class="btn tgl" id="rotBtn" type="button" aria-pressed="false">Auto-rotate</button></div></div>
-<div class="cg"><h3>Views</h3><div class="btns" id="views"><button class="btn" data-v="all">Whole line</button><button class="btn" data-v="pit">Pit</button><button class="btn" data-v="trom">Trommel</button><button class="btn" data-v="belt">Picking belt</button><button class="btn" data-v="baler">Baler A (near side)</button><button class="btn" data-v="baler2">Baler B (far side)</button><button class="btn" data-v="hand">Hopper to balers</button></div></div>
+<div class="cg"><h3>Views</h3><div class="btns" id="views"><button class="btn" data-v="all">Whole line</button><button class="btn" data-v="pit">Pit</button><button class="btn" data-v="rotors">Rotors</button><button class="btn" data-v="trom">Trommel</button><button class="btn" data-v="spiral">Inside trommel</button><button class="btn" data-v="belt">Picking belt</button><button class="btn" data-v="baler">Baler A (boxes side)</button><button class="btn" data-v="baler2">Baler B (screens side)</button><button class="btn" data-v="hand">Hopper to balers</button></div></div>
 </div></section>
 <section class="panel pane" data-pane="status" hidden><h2>Line status</h2><div id="motors"></div><ul class="alerts" id="alerts"></ul><div id="gauges"></div><div class="stats"><div class="stat"><b id="stU">0</b><span>units to hopper</span></div><div class="stat"><b id="stB">0</b><span>bales made</span></div><div class="stat"><b id="stC">0</b><span>contaminants in bale</span></div></div></section>
 <section class="panel pane ts" data-pane="ts" hidden><h2>Troubleshoot</h2><label for="tsSel" class="note">What is the line doing?</label><select id="tsSel"><option value="">Pick a symptom&hellip;</option></select><div id="tsOut" aria-live="polite"></div></section>
 <section class="panel pane" data-pane="parts" hidden><h2>Parts</h2><div id="partList"></div></section>
 <section class="info" hidden aria-live="polite" id="info"><h3>Pick a part</h3><p>Click the model or choose a part from the list.</p></section>
 </div></div>
-<p class="note">Version 3, updated 14 Dec: the surge hopper empties through a split chute into one of two balers, one each side. The line feeds whichever baler is ready. Baler A has the full part list; baler B is a twin you cannot click. Built from your photos and videos. Layout and proportions are estimated by eye, not measured. Motor positions, the start sequence and the interlocks (each stage only runs while the stage after it runs; incline 2 also stops when the hopper is full) are my assumptions, so please correct them. Fault-finder causes are typical checks, not RPJ history yet. The baler here is simplified; your detailed T60XDRC model has the real one.</p>
+<p class="note">Version 17, updated 22 Dec: the trommel has its spiral inside, which moves the bottles along while trash is thrown out through the holes. In version 16, both balers now run the same cycle as the T60XDRC baler model: fill to the photo eye, close the chute door, press and hold, four presses to a bale. In version 15, their feed conveyors started to move. In version 14, the emergency stop button was moved: it now hangs from the ceiling by the pit fence, and stops the line but not the balers. Since version 13, bottles in the simulation fall into the pit, onto the rotors and down to the conveyor. In version 12, the trommel got its one motor and one guide wheel, both on the side of the mesh screens, from a site photo and video. In version 11, the sliding bearings, belt tensioners and geared motors on all three belts are redrawn from close-up site photos. In version 10, the electrical panel and the button box were drawn from a site video, which completed the sections. In version 9, the surge hopper and its split chute were drawn from site photos. In version 8, the hopper conveyor was drawn the same way. Its motor moved to the side of the mesh screens. It is steeper here than on site, because the model is shorter than the real line. In version 7, the picking belt was drawn the same way. Its motor moved to the side of the mesh screens, and the screens stand over their own row of boxes. In version 6, the trommel was drawn the same way. In version 5, the whole line now runs right to left seen from the boxes side, as it does on site, and the pickers stand on the boxes side. In version 4, the pit, its rotors and the pit conveyor were drawn part by part from site photos; they come apart in the exploded view. The surge hopper empties through a split chute into one of two balers, one each side. The line feeds whichever baler is ready. Baler A has the full part list; baler B is a twin you cannot click. Built from your photos and videos. Layout and proportions are estimated by eye, not measured. Motor positions, the start sequence and the interlocks (each stage only runs while the stage after it runs) are my assumptions, so please correct them. The surge hopper has no level sensor: the operator watches it and stops incline 2 by hand when it is full. Fault-finder causes are typical checks, not RPJ history yet. The baler here is simplified; your detailed T60XDRC model has the real one.</p>
 </div>
 <script>/**
  * @license
@@ -154,8 +153,8 @@ try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true})}catch(e){var f
 renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));stage.insertBefore(renderer.domElement,stage.firstChild);
 var scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(38,1,.1,400);
 scene.add(new THREE.HemisphereLight(0xffffff,0x6a6e74,.95));
-var sun=new THREE.DirectionalLight(0xffffff,.9);sun.position.set(-12,28,20);scene.add(sun);
-var sun2=new THREE.DirectionalLight(0xffffff,.35);sun2.position.set(18,10,-16);scene.add(sun2);
+var sun=new THREE.DirectionalLight(0xffffff,.9);sun.position.set(12,28,20);scene.add(sun);
+var sun2=new THREE.DirectionalLight(0xffffff,.35);sun2.position.set(-18,10,-16);scene.add(sun2);
 
 // ---------- materials
 function M(c,o){return new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.7,metalness:.2},o||{}))}
@@ -180,84 +179,58 @@ var parts={},partOrder=[];
 function part(id,num,name,desc,check,anchor){var g=new THREE.Group();rootG.add(g);parts[id]={id:id,num:num,name:name,desc:desc,check:check,group:g,anchor:new THREE.Vector3(anchor[0],anchor[1],anchor[2]),key:num,grp:'Sorting line'};partOrder.push(id);return g}
 
 // ---------- floor and pit
-var PIT={x0:-13.4,x1:-9.4,hz:1.8,depth:1.9,sx0:-12.4,sx1:-10.3,sz:.6};
+var PIT={x0:-14.9,wall:-12.25,x1:-8.2,hz:1.8,depth:1.9};
 (function(){
 var sh=new THREE.Shape();sh.moveTo(-34,-14);sh.lineTo(42,-14);sh.lineTo(42,14);sh.lineTo(-34,14);sh.closePath();
 var h=new THREE.Path();h.moveTo(PIT.x0,-PIT.hz);h.lineTo(PIT.x0,PIT.hz);h.lineTo(PIT.x1,PIT.hz);h.lineTo(PIT.x1,-PIT.hz);h.closePath();sh.holes.push(h);
 var fl=new THREE.Mesh(new THREE.ShapeGeometry(sh),mat.conc);fl.rotation.x=-Math.PI/2;fl.position.y=-.005;rootG.add(fl);
 var grid=new THREE.GridHelper(76,76,0x7d7f7a,0x9c9d98);grid.position.set(4,0.002,0);grid.material.transparent=true;grid.material.opacity=.25;rootG.add(grid);
 })();
-var G_pit=part('pit',2,'Receiving pit','A steel-lined hopper pit in the floor. Sloped plates guide loose bottles down to the narrow slot where the first incline conveyor starts. Bottles are pushed in from the pile.','Check the plates for holes and wear, and the slot for plastic bags, strapping and wire. The pit floods in heavy rain; the only drainage today is a bucket.',[-11.4,.3,0]);
-(function(){
-function quad(a,b,c,d,p){var g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute([].concat(a,b,c,a,c,d),3));g.computeVertexNormals();p.add(new THREE.Mesh(g,mat.rust))}
-var X0=PIT.x0,X1=PIT.x1,Z=PIT.hz,D=-PIT.depth,s0=PIT.sx0,s1=PIT.sx1,sz=PIT.sz;
-quad([X0,0,-Z],[X1,0,-Z],[s1,D,-sz],[s0,D,-sz],G_pit);
-quad([X0,0,Z],[s0,D,sz],[s1,D,sz],[X1,0,Z],G_pit);
-quad([X0,0,-Z],[s0,D,-sz],[s0,D,sz],[X0,0,Z],G_pit);
-box(.15,PIT.depth+.1,PIT.hz*2,mat.conc,X1+.02,-PIT.depth/2,0,G_pit);
-box(s1-s0,.12,sz*2,mat.steel,(s0+s1)/2,D-.06,0,G_pit);
-// rim
-box(.25,.14,PIT.hz*2+.6,mat.steelL,X0-.12,.07,0,G_pit);box(X1-X0,.14,.25,mat.steelL,(X0+X1)/2,.07,-Z-.12,G_pit);box(X1-X0,.14,.25,mat.steelL,(X0+X1)/2,.07,Z+.12,G_pit);
-})();
+var G_pit=part('pit',2,'Receiving pit','A steel-lined hopper pit in the floor. Sloped plates guide loose bottles down onto two finger rotors, which feed the first incline conveyor. Bottles are pushed in from the pile.','Check the plates for holes and wear, and the rotors for plastic bags, strapping and wire. The pit floods in heavy rain; the only drainage today is a bucket.',[-11.4,.3,0]);
+var PITG=null; // drawn in conveyor-sections.js, once cageMat and the shells are set up below
 var water=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),mat.water);water.visible=false;rootG.add(water);
 
 // ---------- bottle pile and cage
-var G_pile=part('pile',1,'Bottle storage bay','Loose baled-out PET bottles are stored in a chain-link caged bay and pushed into the pit with a loader. The pile shrinks as the line runs.','Keep the cage and gate in good order. Watch for the pile bridging over the pit so bottles stop reaching the slot.',[-17,3,0]);
-var pile=new THREE.Group();pile.position.set(-17.4,0,0);G_pile.add(pile);
+var G_pile=part('pile',1,'Bottle storage bay','Loose baled-out PET bottles are stored in a chain-link caged bay and pushed into the pit with a loader. The pile shrinks as the line runs.','Keep the cage and gate in good order. Watch for the pile bridging over the pit so bottles stop reaching the slot.',[-18.5,3,0]);
+var pile=new THREE.Group();pile.position.set(-18.9,0,0);G_pile.add(pile);
 (function(){
 var core=new THREE.Mesh(new THREE.SphereGeometry(1,16,10,0,Math.PI*2,0,Math.PI/2),M(0x6f7f88,{roughness:1,metalness:0}));core.scale.set(3.9,2.5,3.1);pile.add(core);
 var NB=900,im=new THREE.InstancedMesh(new THREE.CylinderGeometry(.055,.055,.3,6),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.45,metalness:0}),NB),o=new THREE.Object3D(),cols=[0xe6eef2,0xe6eef2,0x3aa05a,0x7fb4e8,0xe8d9a0,0xb88a55],c=new THREE.Color();
 for(var i=0;i<NB;i++){var th=Math.random()*Math.PI*2,ph=Math.acos(Math.random()),r=.9+Math.random()*.12;o.position.set(4.1*r*Math.sin(ph)*Math.cos(th),2.65*r*Math.cos(ph)*.98,3.3*r*Math.sin(ph)*Math.sin(th));o.rotation.set(Math.random()*3,Math.random()*3,Math.random()*3);o.updateMatrix();im.setMatrixAt(i,o.matrix);im.setColorAt(i,c.setHex(cols[i%6]))}
 pile.add(im);
-var c=cageMat(8,2);var pl=new THREE.Mesh(new THREE.PlaneGeometry(9,3),c);pl.position.set(-17.4,1.5,-3.3);G_pile.add(pl);var pl2=pl.clone();pl2.position.z=3.3;G_pile.add(pl2);
-var pl3=new THREE.Mesh(new THREE.PlaneGeometry(6.6,3),cageMat(6,2));pl3.rotation.y=Math.PI/2;pl3.position.set(-21.9,1.5,0);G_pile.add(pl3);
-var pl4=new THREE.Mesh(new THREE.PlaneGeometry(2.8,3),cageMat(3,2));pl4.rotation.y=Math.PI/2;pl4.position.set(-13.5,1.5,-2.2);G_pile.add(pl4);var pl5=pl4.clone();pl5.position.z=2.2;G_pile.add(pl5);
-[-21.9,-17.4,-13.5].forEach(function(x){[-3.3,3.3].forEach(function(z){cyl(.06,3,mat.steelL,x,1.5,z,G_pile,8)})});
+var c=cageMat(8,2);var pl=new THREE.Mesh(new THREE.PlaneGeometry(9,3),c);pl.position.set(-18.9,1.5,-3.3);G_pile.add(pl);var pl2=pl.clone();pl2.position.z=3.3;G_pile.add(pl2);
+var pl3=new THREE.Mesh(new THREE.PlaneGeometry(6.6,3),cageMat(6,2));pl3.rotation.y=Math.PI/2;pl3.position.set(-23.4,1.5,0);G_pile.add(pl3);
+var pl4=new THREE.Mesh(new THREE.PlaneGeometry(2.8,3),cageMat(3,2));pl4.rotation.y=Math.PI/2;pl4.position.set(-15,1.5,-2.2);G_pile.add(pl4);var pl5=pl4.clone();pl5.position.z=2.2;G_pile.add(pl5);
+[-23.4,-18.9,-15].forEach(function(x){[-3.3,3.3].forEach(function(z){cyl(.06,3,mat.steelL,x,1.5,z,G_pile,8)})});
 })();
 
 // ---------- inclined conveyor builder
-var cleatDummy=new THREE.Object3D();
-function incline(id,num,name,desc,check,p0,p1,w,cover0,cover1,legs,sz){
+function incline(id,num,name,desc,check,p0,p1,w){
 var g=part(id,num,name,desc,check,[(p0[0]+p1[0])/2,(p0[1]+p1[1])/2+1,0]);
 var dx=p1[0]-p0[0],dy=p1[1]-p0[1],L=Math.hypot(dx,dy),ang=Math.atan2(dy,dx);
 var c={g:g,L:L,ang:ang,p0:p0,dir:[Math.cos(ang),Math.sin(ang)],n:[-Math.sin(ang),Math.cos(ang)],w:w,off:0};
 var gg=new THREE.Group();gg.position.set(p0[0],p0[1],0);gg.rotation.z=ang;g.add(gg);
-box(L,.45,.08,mat.blue,L/2,-.12,w/2+.05,gg);box(L,.45,.08,mat.blue,L/2,-.12,-w/2-.05,gg);
-box(L,.06,w,mat.belt,L/2,-.02,0,gg);box(L,.1,w+.3,mat.steel,L/2,-.38,0,gg);
-c.cleats=new THREE.InstancedMesh(new THREE.BoxGeometry(.07,.16,w-.08),mat.steelL,Math.floor(L/.6));c.cleatN=c.cleats.count;gg.add(c.cleats);
-c.cleatSp=L/c.cleatN;
-var cv=box(cover1-cover0,.75,w+.22,mat.cover,(cover0+cover1)/2,.42,0,gg);cv.userData.shell=1;
-box(.5,.5,w+.3,mat.cover,L+.1,.15,0,gg);
-// head drive: motor, gearbox
-c.motor=cyl(.2,.55,mat.blue,L-.2,.2,w/2+.45,gg,14,Math.PI/2);cyl(.25,.3,mat.steelL,L-.2,.2,w/2+.18,gg,14,Math.PI/2);
-legs.forEach(function(s){var x=p0[0]+c.dir[0]*s,y=p0[1]+c.dir[1]*s-.45;
-[-1,1].forEach(function(k){box(.16,y,.16,mat.blue,x,y/2,k*(w/2+.15),g)});
-var a=Math.hypot(w+.3,y);[1,-1].forEach(function(k){var br=box(.07,a*1.0,.07,mat.blue,x,y/2,0,g);br.rotation.x=k*Math.atan2(w+.3,y)})
-box(.2,.1,w+.6,mat.blue,x,y,0,g)});
-c.update=function(dt,run,v){if(run){c.off=(c.off+v*dt)%c.cleatSp}for(var i=0;i<c.cleatN;i++){cleatDummy.position.set(c.off+i*c.cleatSp+.1,.05,0);cleatDummy.updateMatrix();c.cleats.setMatrixAt(i,cleatDummy.matrix)}c.cleats.instanceMatrix.needsUpdate=true};
 c.pos=function(s,lat,h){return new THREE.Vector3(c.p0[0]+c.dir[0]*s+c.n[0]*h,c.p0[1]+c.dir[1]*s+c.n[1]*h,lat)};
-if(sz){/* fence */}
-return c}
-var INC1=incline('inc1',4,'Incline conveyor 1 (M1)','Cleated belt that lifts bottles out of the pit up to the trommel. The drive motor and gearbox are at the head (top) end. Covers over the upper section keep bottles on the belt. Drive position is estimated.','Check belt tracking, cleats, tail pulley and shaft for wrapped bags, head drive, guards and the overload setting. Watch for bottles spilling back into the pit.',[-11.8,-1.5],[-5.8,3.75],1.0,1.2,6.2,[2.6,5.2]);
-// fence around lower conveyor
-(function(){var g=INC1.g;var c1=cageMat(6,1.4);var p=new THREE.Mesh(new THREE.PlaneGeometry(4,1.4),c1);p.position.set(-8.4,.7,1.55);g.add(p);var p2=p.clone();p2.position.z=-1.55;g.add(p2)})();
+c.gg=gg;return c} // belts, frames, drives and legs are drawn part by part in conveyor-sections.js
+var INC1=incline('inc1',4,'Incline conveyor 1 (M1)','Cleated belt that lifts bottles out of the pit up to the trommel. The drive motor and gearbox are at the head (top) end. Side walls and mesh panels keep bottles on the belt.','Check belt tracking, cleats, tail pulley and shaft for wrapped bags, head drive, guards and the overload setting. Watch for bottles spilling back into the pit.',[-11.8,-1.5],[-5.8,3.75],1.0);
+mat.chrome=M(0xb8bec3,{metalness:.5,roughness:.4});
+var PITPARTS=ConveyorSections.pitConveyor(INC1,mat,shells,cageMat,PIT.depth);
+PITG=ConveyorSections.pit(G_pit,PIT,mat,shells,cageMat);
+// the rest of the emergency stop's cable, up to a short piece of roof beam, so it is clear what it hangs from
+var G_es=part('estop',3,'Emergency stop button','Hangs from the ceiling on a cable, by the pit fence on the side of the boxes. It stops the pit rotors, both incline conveyors, the trommel and the picking belt. It does not stop the balers. Only the piece of roof beam it hangs from is drawn; its height is estimated.','Press it with the line running to prove that it stops the line. Check that the cable and box are not damaged and that nothing blocks the way to it.',[-11.3,1.03,2.05]);
+(function(){var a=PITG.stop.top,c=new THREE.CatmullRomCurve3([[a[0],a[1],a[2]],[a[0]-.2,a[1]+.7,a[2]+.2],[-12.1,4.4,2.95],[-12.35,6.1,3.25]].map(function(q){return new THREE.Vector3(q[0],q[1],q[2])}));
+G_es.add(new THREE.Mesh(new THREE.TubeGeometry(c,50,.011,8,false),mat.black));box(1.8,.16,.1,mat.steelL||mat.steel,-12.35,6.16,3.25,G_es)})();
 
 // ---------- trommel
-var TR={x0:-5.3,x1:-.9,y:2.55,r:1.1};
-var G_tr=part('trommel',6,'Trommel drum (M2)','A rotary drum screen. Bottles tumble down the drum and leave at the far end; small debris, dirt and caps fall through the perforations into the bins underneath. The drive position is estimated.','Check trunnion rollers or tyres, drive chain or gearbox, perforations for blockage, and the end hoods. Check the drum for build-up that overloads the motor.',[-3.1,3.9,0]);
-var drum=new THREE.Mesh(new THREE.CylinderGeometry(TR.r,TR.r,TR.x1-TR.x0,32,1,true),mat.drum);drum.rotation.z=Math.PI/2;drum.position.set((TR.x0+TR.x1)/2,TR.y,0);G_tr.add(drum);
-[TR.x0+.2,(TR.x0+TR.x1)/2,TR.x1-.25].forEach(function(x){var t=new THREE.Mesh(new THREE.TorusGeometry(TR.r+.04,.07,8,32),mat.steel);t.rotation.y=Math.PI/2;t.position.set(x,TR.y,0);G_tr.add(t)});
-// frame
-var G_trf=part('trframe',7,'Trommel frame and guard','Blue steel frame, rollers and the blue deflector plate on the front of the drum.','Check frame bolts and welds, roller bearings, and that guards are fitted before running.',[-3.1,1.2,0]);
-box(TR.x1-TR.x0+.6,.3,.3,mat.blue,(TR.x0+TR.x1)/2,TR.y-TR.r-.1,1.0,G_trf);box(TR.x1-TR.x0+.6,.3,.3,mat.blue,(TR.x0+TR.x1)/2,TR.y-TR.r-.1,-1.0,G_trf);
-[TR.x0+.4,TR.x1-.4].forEach(function(x){[-1,1].forEach(function(z){box(.25,TR.y-TR.r-.1,.25,mat.blue,x,(TR.y-TR.r-.1)/2,z*1.0,G_trf)});box(.2,.2,2.2,mat.blue,x,TR.y-TR.r-.1,0,G_trf)});
-var pl=box(TR.x1-TR.x0-.8,1.05,.06,mat.bp,(TR.x0+TR.x1)/2,TR.y-.1,TR.r+.12,G_trf);pl.rotation.x=-.12;
-// drive
-cyl(.18,.5,mat.blue,TR.x1+.1,TR.y-.8,.9,G_trf,14,Math.PI/2);
-// feed hood and outfeed
-var hood=box(1.3,1.1,1.6,mat.hop,TR.x0-.45,TR.y+.55,0,G_tr);hood.userData.shell=1;
-var outf=box(.9,.5,1.1,mat.hop,TR.x1+.35,TR.y-.8,0,G_tr);
-box(.04,1.1,.9,mat.card,TR.x1+.3,TR.y+.2,0,G_tr);
+var TR={x0:-4.7,x1:-.9,y:2.55,r:1.1,rail:1.35};
+var G_tr=part('trommel',6,'Trommel drum (M2)','A rotary drum screen. A spiral inside guides the tumbling bottles to the far end; small debris, dirt and caps are thrown out through the holes into the boxes underneath. One geared motor at the feed end, on the side of the mesh screens, turns it through a polyurethane wheel. A guide wheel at the outlet end stops it sliding endways.','Check the drive, support and guide wheels, the bright bands they run on, the motor, and the holes for blockage. Check the drum for build-up that overloads the motor.',[-2.8,3.9,0]);
+var G_trf=part('trframe',7,'Trommel frame and guard','Blue steel frame, wheels and the blue side plates on both sides of the drum.','Check frame bolts and welds, wheels, and that the side plates are fitted before running.',[-2.8,1.2,1.1]);
+G_tr.add(G_trf); // one section to take apart; it still has its own line in the parts list
+function drumMat(){var t=drumTex.clone();t.needsUpdate=true;t.repeat.set(14,2);return new THREE.MeshStandardMaterial({map:t,alphaTest:.5,side:THREE.DoubleSide,roughness:.6,metalness:.3,color:0xffffff})}
+var TROM=ConveyorSections.trommel(G_tr,G_trf,TR,mat,shells,drumMat);
+// cardboard sheet hung on wires at the drum outlet: shown in the line, but not a part of the trommel
+var G_card=new THREE.Group();rootG.add(G_card);
+box(.8,1.05,.02,mat.card,TR.x1+.46,TR.y-.25,.8,G_card);[-.36,.36].forEach(function(d){cyl(.006,.7,mat.steelL,TR.x1+.46+d,TR.y+.6,.8,G_card,5)});
 // ---------- fines bins
 var BINS_F=[],BINS_R=[];
 function gaylord(x,z,h,id){var g=new THREE.Group();g.position.set(x,0,z);rootG.add(g);var W=1.1;
@@ -265,48 +238,58 @@ box(W+.1,.14,W+.1,mat.pallet,0,.07,0,g);
 box(W,h,.03,mat.card,0,.14+h/2,W/2,g);box(W,h,.03,mat.card,0,.14+h/2,-W/2,g);box(.03,h,W,mat.card,W/2,.14+h/2,0,g);box(.03,h,W,mat.card,-W/2,.14+h/2,0,g);
 var f=new THREE.Mesh(new THREE.BoxGeometry(W-.08,1,W-.08),id==='f'?mat.fines:mat.rej);f.position.set(0,.2,0);f.scale.y=.01;g.add(f);return {g:g,f:f,x:x,z:z,h:h,lvl:0}}
 var G_fb=part('finesbins',8,'Fines bins','Boxes under the trommel that catch what falls through the drum: caps, labels, glass fragments and dirt.','Empty before they overflow onto the floor; a full box stops the fines clearing and lets debris build up.',[-3.2,.7,0]);
-[-4.4,-3.2,-2.0].forEach(function(x){var b=gaylord(x,0,1.0,'f');G_fb.add(b.g);BINS_F.push(b)});
+[-5.05,-3.42,-2.16].forEach(function(x){var b=gaylord(x,0,1.0,'f');G_fb.add(b.g);BINS_F.push(b)});
 
 // ---------- picking belt
-var BELT={x0:-1.0,x1:9.2,y:1.15,w:1.1};
-var G_belt=part('belt',9,'Picking belt (M3)','Flat belt that carries the drum output past the pickers, who pull out cardboard, bags and other contamination and drop it into the boxes on the near side. Drive position is estimated.','Check belt tracking and splice, rollers, skirts and the pull-cord or e-stop along the belt. Watch for material spilling off the sides.',[3.8,1.9,0]);
-var bt=new THREE.Mesh(new THREE.PlaneGeometry(BELT.x1-BELT.x0,BELT.w),mat.beltTop);bt.rotation.x=-Math.PI/2;bt.position.set((BELT.x0+BELT.x1)/2,BELT.y,0);G_belt.add(bt);beltTex.repeat.set((BELT.x1-BELT.x0)/.7,1);
-box(BELT.x1-BELT.x0,.35,.08,mat.blue,(BELT.x0+BELT.x1)/2,BELT.y-.15,BELT.w/2+.04,G_belt);box(BELT.x1-BELT.x0,.35,.08,mat.blue,(BELT.x0+BELT.x1)/2,BELT.y-.15,-BELT.w/2-.04,G_belt);
-box(BELT.x1-BELT.x0,.1,BELT.w,mat.steel,(BELT.x0+BELT.x1)/2,BELT.y-.1,0,G_belt);
-for(var lx=-.5;lx<=9.2;lx+=2.0){[-1,1].forEach(function(k){box(.14,BELT.y-.3,.14,mat.blue,lx,(BELT.y-.3)/2,k*.7,G_belt)});box(.14,.1,1.6,mat.blue,lx,BELT.y-.3,0,G_belt)}
-cyl(.18,.5,mat.blue,8.8,BELT.y-.1,.95,G_belt,14,Math.PI/2);
+var BELT={x0:-1.0,x1:9.0,y:1.15,w:1.1};
+var G_belt=part('belt',9,'Picking belt (M3)','Flat belt that carries the drum output past the pickers, who pull out cardboard, bags and other contamination. The motor and gearbox are at the discharge end, on the side of the mesh screens.','Check belt tracking and splice, rollers, and side walls. Watch for material spilling off the sides.',[3.8,1.9,0]);
+beltTex.repeat.set((BELT.x1-BELT.x0)/.7,1);
+var PBELT=ConveyorSections.pickingBelt(G_belt,BELT,mat,shells);
 // pickers' station
-var PICK=[1.8,4.0,6.2],pickers=[];
-var G_ps=part('pickers',10,'Pickers’ station','Three pickers stand on the far side of the belt behind mesh guards and pull contamination off the belt. Yellow handrails run along the near side above the boxes.','Check mesh guards, handrails, lighting and the belt e-stop pull cord. Pickers should never reach into moving parts.',[4.0,2.6,-1.2]);
-function person(x){var g=new THREE.Group();g.position.set(x,0,-1.3);
+var PICK=[1.8,4.0,6.2],pickers=[],STEP=.35;
+var G_ps=part('pickers',10,'Pickers’ station','Three pickers stand between the belt and the boxes, on a raised step, facing the mesh screens across the belt, and pull contamination off it. Yellow handrails run behind them, in front of the boxes. A row of boxes stands under the mesh screens too. The step is made of drilled steel planks. It only shows at the discharge end in the photos and video; its full length and its height are assumed.','Check mesh screens, handrails, a dry and clear step, and lighting. Pickers should never reach into moving parts.',[4.0,2.6,1.0]);
+// each picker stands just before the spot where they pick, and turns the other way to face the belt
+function person(x){var g=new THREE.Group();g.position.set(x-.6,STEP,1.0);g.rotation.y=Math.PI;
 box(.2,.75,.22,mat.person,-.12,.4,0,g);box(.2,.75,.22,mat.person,.12,.4,0,g);
 box(.5,.65,.28,mat.person,0,1.1,0,g);var h=new THREE.Mesh(new THREE.SphereGeometry(.14,14,12),mat.head);h.position.set(0,1.6,0);g.add(h);
 var net=new THREE.Mesh(new THREE.SphereGeometry(.15,14,12,0,Math.PI*2,0,1.6),mat.net);net.position.set(0,1.62,0);g.add(net);
 var arms=[];[-1,1].forEach(function(k){var a=new THREE.Group();a.position.set(k*.3,1.38,0);var m=new THREE.Mesh(new THREE.CylinderGeometry(.06,.06,.6,8),mat.person);m.position.y=-.3;a.add(m);var hd=new THREE.Mesh(new THREE.SphereGeometry(.07,8,8),new THREE.MeshStandardMaterial({color:0x2fa84f}));hd.position.y=-.62;a.add(hd);g.add(a);arms.push(a)});
 G_ps.add(g);return {g:g,arms:arms}}
 PICK.forEach(function(x){pickers.push(person(x))});
-// mesh guards + rails
-(function(){var c=cageMat(14,3.2);var p=new THREE.Mesh(new THREE.PlaneGeometry(10.5,2.4),c);p.position.set(3.9,1.2+.6,-2.2);G_ps.add(p);
-for(var x=-1.2;x<=9.2;x+=1.7)cyl(.05,2.8,mat.steel,x,1.4,-2.2,G_ps,8);
-box(10.8,.08,.08,mat.steel,3.9,2.7,-2.2,G_ps);
-[[-.2,2.0],[2.6,4.8],[5.4,7.6]].forEach(function(r){var x0=r[0],x1=r[1],m=(x0+x1)/2,l=x1-x0;box(l,.06,.06,mat.rail,m,1.35,1.3,G_ps);box(l,.06,.06,mat.rail,m,1.05,1.3,G_ps);[x0,x1].forEach(function(x){box(.06,.8,.06,mat.rail,x,1.0,1.3,G_ps)})})})();
-var G_rb=part('rejbins',11,'Reject boxes','The pickers drop cardboard, bags and other contamination into these boxes. Each box is matched to one picker in this model; the real boxes also hold sorted grades.','Swap full boxes promptly. A full box means contamination stays on the belt and ends up in the bale.',[4.0,1.6,1.9]);
-PICK.forEach(function(x){var b=gaylord(x,1.9,1.15,'r');G_rb.add(b.g);BINS_R.push(b)});
+// framed mesh screens standing over their own row of boxes, as in the photos
+(function(){var c=cageMat(3,2),z=-2.42,W=1.95,y0=1.35,y1=2.75;
+for(var i=0;i<=4;i++){var px=.35+i*W;box(.09,y1+.1,.09,mat.steel,px,(y1+.1)/2,z,G_ps);if(i===4)break;
+var m=px+W/2,l=W-.13;var p=new THREE.Mesh(new THREE.PlaneGeometry(l,y1-y0),c);p.position.set(m,(y0+y1)/2,z);G_ps.add(p);
+[y0,y1].forEach(function(y){box(l,.06,.06,mat.steel,m,y,z,G_ps)});[-1,1].forEach(function(k){box(.05,y1-y0,.06,mat.steel,m+k*(l/2-.03),(y0+y1)/2,z,G_ps)});
+var b=gaylord(m,-1.78,1.05,'r');G_ps.add(b.g);b.f.visible=false}
+// step of drilled steel planks the pickers stand on, and a lower one at the end
+function step(x0,x1,z0,z1,h){var n=Math.round((x1-x0)/.24),pw=(x1-x0)/n,o=new THREE.Object3D(),dk=new THREE.MeshStandardMaterial({color:0x5b5a5f,roughness:.6,metalness:.4});
+var pl=new THREE.InstancedMesh(new THREE.BoxGeometry(pw-.018,.03,z1-z0),dk,n),hl=new THREE.InstancedMesh(new THREE.CircleGeometry(.014,8),new THREE.MeshBasicMaterial({color:0x0c0d0f}),n*12),q=0;
+for(var i=0;i<n;i++){var cx=x0+(i+.5)*pw;o.rotation.set(0,0,0);o.position.set(cx,h-.015,(z0+z1)/2);o.updateMatrix();pl.setMatrixAt(i,o.matrix);
+for(var a=0;a<2;a++)for(var b=0;b<6;b++){o.rotation.set(-Math.PI/2,0,0);o.position.set(cx+(a?.05:-.05),h+.002,z0+.05+(b+(a?.5:0))*(z1-z0-.06)/6.2);o.updateMatrix();hl.setMatrixAt(q++,o.matrix)}}
+pl.frustumCulled=hl.frustumCulled=false;G_ps.add(pl);G_ps.add(hl);
+[z0,z1].forEach(function(z){box(x1-x0,.09,.03,mat.blue,(x0+x1)/2,h-.07,z,G_ps)});for(var x=x0+.06;x<=x1;x+=(x1-x0-.12)/Math.max(1,Math.round((x1-x0)/2.2)))[z0,z1].forEach(function(z){box(.06,h-.03,.06,mat.blue,x,(h-.03)/2,z,G_ps)})}
+step(.1,8.7,.8,1.36,STEP);step(8.75,9.2,.8,1.36,STEP/2);
+// yellow handrails: one bent tube each, on flat posts
+[[.1,2.15],[2.3,4.35],[4.5,6.55],[6.7,8.7]].forEach(function(q){var a=q[0],e=q[1],t=1.32,o=.62,R=.16,P=[];
+P.push([a,o]);P.push([a,t-R]);P.push([a+R*.3,t-R*.3]);P.push([a+R,t]);P.push([e-R,t]);P.push([e-R*.3,t-R*.3]);P.push([e,t-R]);P.push([e,o]);
+var cu=new THREE.CurvePath();for(var i=1;i<P.length;i++)cu.add(new THREE.LineCurve3(new THREE.Vector3(P[i-1][0],P[i-1][1],1.42),new THREE.Vector3(P[i][0],P[i][1],1.42)));
+G_ps.add(new THREE.Mesh(new THREE.TubeGeometry(cu,60,.028,8,false),mat.rail));
+[a+.3,e-.3].forEach(function(x){box(.09,t-STEP+.1,.025,mat.rail,x,(t+STEP-.1)/2,1.42,G_ps)})})})();
+var G_rb=part('rejbins',11,'Reject boxes','The pickers drop cardboard, bags and other contamination into these boxes. Each box is matched to one picker in this model; the real boxes also hold sorted grades.','Swap full boxes promptly. A full box means contamination stays on the belt and ends up in the bale.',[4.0,1.6,2.15]);
+PICK.forEach(function(x){var b=gaylord(x,2.15,1.15,'r');G_rb.add(b.g);BINS_R.push(b)});
 
 // ---------- incline 2, hopper, chute, baler
-var INC2=incline('inc2',12,'Incline conveyor 2 (M4)','Lifts the sorted bottles from the end of the picking belt up to the surge hopper. Covered over the upper section. Drive position is estimated.','Check belt tracking, cleats, guards, transfer from the picking belt and head drive. It stops when the hopper is full.',[9.0,.9],[15.1,5.1],1.1,.8,6.2,[2.2,4.6]);
+var INC2=incline('inc2',12,'Incline conveyor 2 (M4)','Lifts the sorted bottles from the end of the picking belt up to the surge hopper. The motor and gearbox are at the top, on the side of the mesh screens, and a hood turns the bottles down into the hopper.','Check belt tracking, cleats, guards, transfer from the picking belt and head drive. The operator stops it when the hopper is full.',[9.4,.62],[15.25,5.65],1.1);
+var HOPPARTS=ConveyorSections.hopperConveyor(INC2,mat,shells);
 var HOP={x:16.9,y0:3.7,y1:5.3,w:2.8};
-var G_hop=part('hopper',13,'Surge hopper','Elevated steel hopper with diamond-pattern vent cut-outs. It buffers bottles between the line and the baler so the line can keep running while the baler presses.','Check legs, bracing and plate wear, bridging inside the hopper, and the high-level photo eye.',[HOP.x,HOP.y1+.5,0]);
-var hp=box(HOP.w,HOP.y1-HOP.y0-.5,2.0,mat.hop,HOP.x,(HOP.y0+.5+HOP.y1)/2,0,G_hop);hp.userData.shell=1;
-var fun=new THREE.Mesh(new THREE.CylinderGeometry(1.15,.55,.6,4,1,true),mat.hop);fun.rotation.y=Math.PI/4;fun.scale.set(1.45,1,1.2);fun.position.set(HOP.x,HOP.y0+.25,0);G_hop.add(fun);
-[-1,1].forEach(function(a){[-1,1].forEach(function(b){box(.2,HOP.y0,.2,mat.blue,HOP.x+a*1.25,HOP.y0/2,b*.9,G_hop)})});
-[-1,1].forEach(function(b){var br=box(.08,HOP.y0*1.15,.08,mat.blue,HOP.x,HOP.y0/2,b*.9,G_hop);br.rotation.z=Math.atan2(2.5,HOP.y0);var br2=br.clone();br2.rotation.z=-br.rotation.z;G_hop.add(br2)});
-for(var di=-1;di<=1;di++){var d=new THREE.Mesh(new THREE.PlaneGeometry(.4,.4),new THREE.MeshBasicMaterial({color:0x0a0b0c}));d.rotation.z=Math.PI/4;d.position.set(HOP.x+di*.8,HOP.y1-.55,1.012);G_hop.add(d)}
-var hopFill=new THREE.Mesh(new THREE.BoxGeometry(HOP.w-.2,1,1.8),mat.fill);hopFill.scale.y=.01;G_hop.add(hopFill);
-var G_eye=part('eye',14,'Hopper high-level photo eye','Sensor that sees when the hopper is full. When it stays blocked, incline conveyor 2 is held off and the line backs up. Position is estimated.','Clean the lens and reflector, check alignment and wiring. A dirty or misaligned eye stops the whole line with nothing tripped.',[HOP.x-1.1,HOP.y1-.4,1.05]);
-var eyeL=new THREE.Mesh(new THREE.SphereGeometry(.1,10,10),new THREE.MeshBasicMaterial({color:0x2fd16b}));eyeL.position.set(HOP.x-1.1,HOP.y1-.55,1.08);G_eye.add(eyeL);box(.18,.18,.1,mat.black,HOP.x-1.1,HOP.y1-.55,1.02,G_eye);
+var G_hop=part('hopper',13,'Surge hopper','Elevated grey steel hopper with diamond-pattern vent holes on the boxes side. It buffers bottles between the line and the baler so the line can keep running while the baler presses. There is no level sensor: the operator watches the level and stops the hopper conveyor when it is full.','Check legs, bracing and plate wear, and bridging inside the hopper. Keep an eye on the level while a baler is stopped.',[HOP.x,HOP.y1+.5,0]);
+var G_elec=part('elec',14,'Electrical panel and buttons','The cabinet stands under the picking belt, near the start of incline conveyor 2. The box with the five start and stop buttons is on the side of the belt next to it, above the pickers’ step.','Keep the panel door shut and locked, the floor around it dry, and the buttons clean. Switch off and lock the main switch before clearing a jam.',[BELT.x0+7.9,1.3,.8]);
+var ELEC=ConveyorSections.electrics(G_elec,BELT,mat,shells);
+var hopFill=new THREE.Mesh(new THREE.BoxGeometry(HOP.w-.42,1,2.08),mat.fill);hopFill.scale.y=.01;G_hop.add(hopFill);
+
 // baler: the Harmony T60XDRC from the baler model (built in feet, scaled into the line)
-var BSC=1.5,FT=.3048*BSC,HX=16.9,HZC=-10.35,HOPZ=3.3,PT_TOP=6.85*FT,PT_BOT=2.0*FT,BALE_H=1.0*BSC,EJT=6;
+var BSC=1.5,FT=.3048*BSC,HX=16.9,HZC=-10.35,HOPZ=3.3,PT_TOP=6.85*FT,PT_BOT=2.0*FT,BALE_H=1.0*BSC,EJT=11.7;
 var BZ=HOPZ,OX=HX-HZC*FT; // baler origin distance from the line centre so the baler hopper sits under the hopper outlet
 var BGS=[1,-1].map(function(sg){var g=new THREE.Group();g.position.set(OX,0,sg*BZ);g.rotation.y=Math.PI/2;g.scale.set(sg>0?-FT:FT,FT,FT);rootG.add(g);g.userData.sg=sg;return g});
 var BG=BGS[0];
@@ -1357,7 +1340,7 @@ function buildBaler(BG){
 
 
   return {platen:platen, rod:rod, rodEnd:rodEnd, pistonG:pistonG, ROD_LEN:ROD_LEN, RAM_TOP:RAM_TOP, RAM_TRAVEL:RAM_TRAVEL, SW_Y:SW_Y, swDots:swDots,
-    chutePivot:chutePivot, CH_MAX:CH_MAX, baleDoor:bale, encDoor:encDoor, heapG:heapG, stepBelt:stepBelt,
+    chutePivot:chutePivot, CH_MAX:CH_MAX, baleDoor:bale, encDoor:encDoor, heapG:heapG, stepBelt:stepBelt, baleTex:baleTex, feedPivot:feed.pivot, counterRefs:counterRefs, eyeM:eyeBox.material, chLeds:chLeds, chA:chA, chBody:chBody, chRod:chRod, CH_Y:CH_Y, CH_Z:CH_Z,
     ejPivot:ejPivot, ejArms:ejArms, ejCrossPin:ejCrossPin, ejRod:ejRod, ejClevis:ejClevis, EJ_BODY_TOP:EJ_BODY_TOP, EJ_Y:EJ_Y, EJ_Z:EJ_Z, EJ_CZ:EJ_CZ, EJ_AL:EJ_AL, EJ_MAX:EJ_MAX,
     parts:parts, order:order, panelMats:panelMats, root:BG};
 
@@ -1369,18 +1352,21 @@ var BP=buildBaler(BGS[0]),BP2=buildBaler(BGS[1]);var BPS=[BP,BP2];BGS.forEach(fu
   var a=q.anchor?BG.localToWorld(q.anchor.clone()):new THREE.Box3().setFromObject(q.group).getCenter(new THREE.Vector3());
   parts[nid]={id:nid,num:man?'B-'+q.num:'16.'+gi,name:q.name,desc:q.desc+(q.pn?' Part number: '+q.pn+'.':'')+(q.ref?' ('+q.ref+')':''),check:q.check,group:q.group,anchor:a,key:man?16.5+mi/1000:16+gi/100,grp:man?(GL[q.group_]||'Baler: power unit'):'Baler machine',baler:true};
   partOrder.push(nid)})})();
+mat.bale.map=BP.baleTex;mat.bale.color.setHex(0xffffff);mat.bale.needsUpdate=true;
 var baleMs=BGS.map(function(g){var m=new THREE.Mesh(new THREE.BoxGeometry(5.6,1,2.8),mat.bale);m.visible=false;g.add(m);return m});
+// loose bottles in each chamber, on top of what is already pressed: they rise to the photo eye, then get pressed flat
+var NLB=240,loose=BGS.map(function(g){var m=new THREE.InstancedMesh(new THREE.CylinderGeometry(.13,.13,.6,7),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.45,metalness:0}),NLB),c=new THREE.Color();
+ m.frustumCulled=false;m.userData.at=[];for(var i=0;i<NLB;i++){m.setColorAt(i,c.setHex([0xe6eef2,0x3aa05a,0x7fb4e8][i%3]));m.userData.at.push([(Math.random()*2-1)*2.5,-1.05+Math.random()*2.1,Math.random()*6.28,(Math.random()-.5)*1.2])}m.count=0;g.add(m);return m}); // count last: the colours are sized from it
 var G_bal2=part('bales',17,'Ejected bales','Finished bales waiting on the floor in front of the baler. Each new bale pushes the earlier ones along.','Count against production records and move them out before the next one is ejected.',[HX+4,.8,BZ]);parts.bales.grp='Bales and pit pump';
 var outBales=[[],[]];[0,1].forEach(function(k){for(var ob=0;ob<4;ob++){var m=new THREE.Mesh(new THREE.BoxGeometry(.85*BSC,1*BSC,1.7*BSC),mat.bale);m.position.set(HX,-5,0);m.visible=false;G_bal2.add(m);outBales[k].push(m)}});
 // diverter chute under the surge hopper outlet, one leg to each baler's conveyor hopper
 var G_div=part('divchute',15,'Diverter chute','Split chute under the surge hopper. Bottles fall from the hopper outlet and slide down either side into the feed hopper of the baler that is ready; the other baler is tying or ejecting.','Look for bottles or cardboard hung up on the chute, and for the chute being bent or loose where it meets the baler hoppers. A jam here starves that baler while the hopper still shows full.',[HX,3.0,0]);
-[1,-1].forEach(function(sg){var y1=3.55,y2=RIMY+.15,z1=sg*.25,z2=sg*(HOPZ-.15),dy=y2-y1,dz=z2-z1,L=Math.sqrt(dy*dy+dz*dz);
- var pl=box(2.45,.06,L,mat.hop,HX,(y1+y2)/2,(z1+z2)/2,G_div);pl.rotation.x=Math.atan2(-dy,dz);
- [-1,1].forEach(function(sx){var w=box(.06,.5,L,mat.hop,HX+sx*1.225,(y1+y2)/2+.25,(z1+z2)/2,G_div);w.rotation.x=pl.rotation.x})});
+G_hop.add(G_div);
+var SURGE=ConveyorSections.surgeHopper(G_hop,G_div,{x:HOP.x,w:HOP.w,top:HOP.y1,z:1.25},RIMY+.12,HOPZ-.15,mat,shells);
 // lamps
 var lamps=[];
 function lamp(x,y,z,i){var p=box(.06,y,.06,mat.steel,x,y/2,z);var l=new THREE.Mesh(new THREE.SphereGeometry(.16,12,10),new THREE.MeshBasicMaterial({color:0x777777}));l.position.set(x,y+.1,z);rootG.add(l);lamps[i]=l}
-lamp(-7.2,2.2,1.4,0);lamp(-2.8,4.4,1.3,1);lamp(1.0,2.0,1.6,2);lamp(11.6,2.2,1.3,3);lamp(HX+1.5,1.0,1.0,4);
+lamp(-7.2,2.2,1.4,0);lamp(-2.8,4.4,-1.9,1);lamp(1.0,2.0,1.6,2);lamp(11.6,2.2,1.3,3);lamp(HX+1.5,1.0,1.0,4);
 // pit pump
 var G_pump=part('pump',18,'Pit pump and float switch (proposed)','The automatic submersible pump from your business case. The float switch starts it when water rises and stops it when the pit is pumped down. Off in the model until you turn it on.','Sizing, discharge route, float placement and a screen so bottle debris does not clog it.',[-11.4,-1,.4]);
 var pumpBody=cyl(.22,.5,mat.pump,-11.2,-1.55,.35,G_pump,14);var hose=cyl(.05,2.1,mat.black,-11.2,-.5,.35,G_pump,8);var flt=new THREE.Mesh(new THREE.SphereGeometry(.12,10,10),mat.yellow);flt.position.set(-11.6,-1.2,.4);G_pump.add(flt);G_pump.visible=false;parts.pump.grp='Bales and pit pump';
@@ -1388,7 +1374,7 @@ partOrder.sort(function(a,b){return parts[a].key-parts[b].key});
 // tag ownership for picking
 function tagAll(){partOrder.forEach(function(id){var p=parts[id];p.group.traverse(function(o){o.userData.part=id})});
 }
-tagAll();
+tagAll();PITG.stop.g.traverse(function(o){o.userData.part='estop'});
 // bottle particles, instanced
 var NP=360,pGeo=new THREE.CylinderGeometry(.05,.05,.24,7);pGeo.rotateZ(Math.PI/2);
 var pMesh=new THREE.InstancedMesh(pGeo,new THREE.MeshStandardMaterial({color:0xffffff,roughness:.45,metalness:0}),NP);pMesh.frustumCulled=false;rootG.add(pMesh);
@@ -1399,42 +1385,52 @@ var pool=[];for(var i=0;i<NP;i++)pool.push({a:false,st:0,x:0,y:0,z:0,vx:0,vy:0,k
 function spawn(){for(var i=0;i<NP;i++)if(!pool[i].a)return pool[i];return null}
 
 // ---------- state
+// The baler cycle follows the detailed T60XDRC model (t60xdrc-baler.html); keep the two in step. Heights in feet:
+// the photo eye, the chamber floor, and where the platen stops for each of the four presses. need: how much of a
+// bale goes in before each press, which is the space left between the pressed bottles and the photo eye.
+var BC={eye:5.4,floor:.55,stops:[2.0,2.7,3.4,4.1],need:[29,21,17,13],rate:2,down:.12,up:.2,hold:1.5};
 var NM=5,MN=['Pit incline conveyor','Trommel','Picking belt','Incline conveyor 2','Baler'];
-var S={en:[0,0,0,0,0],run:[0,0,0,0,0],trip:[null,null,null,null,null],why:['','','','',''],estop:false,pile:1,water:0,pump:false,pumpOn:false,hopper:0,hopHi:false,bales:0,units:0,contam:0,jam:false,eye:false,wait:false,feed:.5,speed:1,rain:0,
+var S={en:[0,0,0,0,0],run:[0,0,0,0,0],trip:[null,null,null,null,null],why:['','','','',''],estop:false,pile:1,water:0,pump:false,pumpOn:false,hopper:0,hopHi:false,bales:0,units:0,contam:0,jam:false,wait:false,feed:.5,speed:1,rain:0,
  rej:[0,0,0],fin:[0,0,0],seq:[],t:0,spawnAcc:0,jamT:0,
  ab:0,bales_k:[0,0]};
-S.sl=[0,1].map(function(){return {b:{ph:0,t:0,pend:0,eject:0,doorA:0,platenY:PT_TOP,full:false,ejH:0},bale:0}});
+S.sl=[0,1].map(function(){return {b:{ph:0,t:0,eject:0,doorA:0,ram:0,ramT:0,stop:0,platenY:PT_TOP,full:false,finish:false,ejH:0,n:0,got:0,acc:0,top:BC.floor,belt:false},bale:0}});
 Object.defineProperty(S,'b',{get:function(){return S.sl[S.ab].b}});
 Object.defineProperty(S,'bale',{get:function(){return S.sl[S.ab].bale},set:function(v){S.sl[S.ab].bale=v}});
 S.oth=function(){return S.sl[1-S.ab]};
-var HCAP=45,BFULL=40,RCAP=12,FCAP=18,WTRIP=.6;
-var V1=1.25,V3=.9,V4=1.25,VD=.5;
-var ST={IN1:1,FALL1:2,DRUM:3,FFALL:4,FALL2:5,BELT:6,THROW:7,IN2:8,FALLH:9,CHUTE:10};
+var HCAP=45,BFULL=80,RCAP=12,FCAP=18,WTRIP=.6;
+var V1=1.25,V3=.9,V4=1.25,VB=2.2; // VB: baler feed conveyor, feet a second in the baler's own units
+var ST={IN1:1,FALL1:2,DRUM:3,FFALL:4,FALL2:5,BELT:6,THROW:7,IN2:8,FALLH:9,CHUTE:10,PIT:11};
 function spawnBottle(){
  var p=spawn();if(!p)return;var r=Math.random();
- p.a=true;p.st=ST.IN1;p.s=.5+Math.random()*.6;p.z=(Math.random()-.5)*.55;p.ph=Math.random()*6;p.rot=Math.random()*3;p.miss=Math.random()<.18;p.sx=p.sy=p.sz=1;p.fx=0;
+ p.a=true;p.st=ST.PIT;PITG.dropIn(p);p.ph=Math.random()*6;p.rot=Math.random()*3;p.miss=Math.random()<.18;p.sx=p.sy=p.sz=1;p.fx=0;
  if(r<.14){p.k=Math.random()<.6?3:4;if(p.k===3){p.sx=2.5;p.sy=.3;p.sz=2.6}else{p.sx=2;p.sy=2.2;p.sz=2}}
- else if(r<.34){p.k=5;p.sx=.6;p.sy=.6;p.sz=.6;p.fx=-4.7+Math.random()*3.0}
+ else if(r<.34){p.k=5;p.sx=.6;p.sy=.6;p.sz=.6;p.fx=TR.x0+.7+Math.random()*(TR.x1-TR.x0-1.4)}
  else p.k=r<.6?0:(r<.8?1:2);
 
- var q=INC1.pos(p.s,p.z,.2);p.x=q.x;p.y=q.y;
 }
 function computeRun(){
  var down=true;
  for(var i=NM-1;i>=0;i--){
-  var ok=S.en[i]&&!S.trip[i]&&!S.estop,why='';
-  if(!S.en[i])why='Stopped';else if(S.estop)why='E-stop pressed';else if(S.trip[i])why='TRIPPED: '+S.trip[i];
-  else if(i===3&&S.hopHi){ok=false;why='Held: hopper full'}
+  var ok=S.en[i]&&!S.trip[i]&&!(S.estop&&i<4),why='';
+  if(!S.en[i])why=S.estop&&i<4?'E-stop pressed':'Stopped';else if(S.estop&&i<4)why='E-stop pressed';else if(S.trip[i])why='TRIPPED: '+S.trip[i];
+  else if(i===3&&S.hopHi){ok=false;why='Stopped by the operator: hopper full'}
   else if(i<3&&!S.run[i+1]){ok=false;why='Held: waiting for '+MN[i+1].toLowerCase()}
   S.run[i]=ok?1:0;if(ok)why='Running';S.why[i]=why}
  // baler: separate cycle state shows idle reasons
- if(S.run[4]){if(S.b.full&&S.b.ph===0)S.why[4]='Running: bale full, waiting to tie and eject';else if(S.wait&&S.b.ph===0)S.why[4]='Running: waiting on sensor input';else if(S.b.ph===0&&S.hopper<1)S.why[4]='Running: idle, hopper empty'}
+ if(S.run[4])S.why[4]='Running. A: '+balerSays(0)+'. B: '+balerSays(1)
 }
+function balerSays(k){var b=S.sl[k].b;
+ if(b.eject>0)return 'ejecting the bale';
+ if(b.ph===0)return b.full?'bale full, waiting to be tied and ejected':(S.wait?'waiting on a sensor':'starting');
+ if(b.ph===1)return S.hopper<1&&b.got<BC.need[b.n]?'filling, waiting for bottles':'filling to the photo eye';
+ if(S.wait&&(b.ph===6||b.ph===2&&b.doorA<.04))return 'waiting on a sensor';
+ return b.ph===2?'chute door closing':b.ph===3?'press '+(b.n+1)+' of 4':b.ph===4?'holding pressure':b.ph===5?'platen going up':'chute door opening'}
 function tick(dt){
  S.t+=dt;
  // start sequence
  if(S.seq.length){S.seq[0].t-=dt;if(S.seq[0].t<=0){S.en[S.seq[0].i]=1;S.seq.shift()}}
- if(S.eye)S.hopHi=true;else if(S.hopper>=HCAP*.9)S.hopHi=true;else if(S.hopper<HCAP*.6)S.hopHi=false;
+ // no level sensor: the operator watches the hopper, stops incline 2 when it is full and starts it again once there is room
+ if(S.hopper>=HCAP*.9)S.hopHi=true;else if(S.hopper<HCAP*.6)S.hopHi=false;
  computeRun();
  // water
  var inflow=S.rain*.035;var pumpRate=0;
@@ -1444,105 +1440,143 @@ function tick(dt){
  if(S.water>=WTRIP&&!S.trip[0]&&S.en[0]){S.trip[0]='water in pit tail section'}
  if(S.jam&&S.run[0]){S.jamT+=dt;if(S.jamT>2.5){S.trip[0]='overload: bag wrapped on tail shaft';S.jamT=0}}else if(!S.jam)S.jamT=0;
  // conveyors
- INC1.update(dt,S.run[0],V1);INC2.update(dt,S.run[3],V4);
+ INC1.update(dt,S.run[0],V1);if(XV.on())PITG.level();else PITG.spin(S.run[0]?dt:0);INC2.update(dt,S.run[3],V4);
  beltTex.offset.x=(beltTex.offset.x-(S.run[2]?V3*dt/.7:0));
- if(S.run[1])drum.rotation.x+=dt*.9;
+ PBELT.conveyor.update(dt,S.run[2],V3);
+ TROM.spin(S.run[1]?dt:0);if(XV.on())TROM.level();
  // feed
  if(S.run[0]&&S.pile>.02&&!S.jam){S.spawnAcc+=dt*S.feed*4.2;while(S.spawnAcc>=1){S.spawnAcc-=1;spawnBottle();S.pile=Math.max(0,S.pile-.0022)}}
+ // bottles in the pit, falling onto the rotors
+ var inPit=pool.filter(function(p){return p.a&&p.st===ST.PIT});PITG.bottles(inPit,dt,!!S.run[0]);
+ inPit.forEach(function(p){if(!p.out)return;p.st=ST.IN1;p.s=.15;var q=INC1.pos(p.s,p.z,.2);p.dx=p.x-q.x;p.dy=p.y-q.y;p.du=1;p.tum%=Math.PI*2});
  // particles
- var drumFloor=TR.y-TR.r+.35;
  for(var i=0;i<NP;i++){var p=pool[i];if(!p.a)continue;
   switch(p.st){
-  case ST.IN1:if(S.run[0]){p.s+=V1*dt}var q=INC1.pos(p.s,p.z,.2);p.x=q.x;p.y=q.y;if(p.s>=INC1.L-.3){p.st=ST.FALL1;p.vx=INC1.dir[0]*V1*.5+1.0;p.vy=INC1.dir[1]*V1*.2}break;
-  case ST.FALL1:p.vy-=9.8*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;if(p.x<TR.x0+.2)p.x=Math.max(p.x,TR.x0-.4);if(p.y<=drumFloor){p.y=drumFloor;p.st=ST.DRUM;p.x=Math.max(p.x,TR.x0+.1)}break;
-  case ST.DRUM:if(S.run[1]){p.x+=VD*dt*(p.k===5?1.2:1)}p.y=drumFloor+.12*Math.abs(Math.sin(p.x*3+p.ph));p.z+=Math.sin(S.t*.7+p.ph)*.002;
-   if(p.k===5&&p.x>=p.fx){p.st=ST.FFALL;p.vy=0;p.vx=0}else if(p.x>=TR.x1-.2){p.st=ST.FALL2;p.vx=.9;p.vy=0}break;
-  case ST.FFALL:p.vy-=9.8*dt;p.y+=p.vy*dt;if(p.y<=1.25){var bi=0,bd=9;BINS_F.forEach(function(b,j){var d=Math.abs(b.x-p.x);if(d<bd){bd=d;bi=j}});S.fin[bi]=Math.min(1,S.fin[bi]+1/FCAP);p.a=false}break;
+  case ST.IN1:if(S.run[0]){p.s+=V1*dt}var q=INC1.pos(p.s,p.z,.2);if(S.run[0])p.du=Math.max(0,p.du-dt*2.5);p.x=q.x+p.dx*p.du;p.y=q.y+p.dy*p.du;if(p.s>=INC1.L-.3){p.st=ST.FALL1;p.vx=INC1.dir[0]*V1*.5+1.0;p.vy=INC1.dir[1]*V1*.2;if(p.k===5&&Math.random()<.2){p.st=ST.FFALL;p.x=-5.65;p.vx=0;p.vz=0}/* some dirt drops at the gap beside the feed chute */}break;
+  case ST.FALL1:p.vy-=9.8*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;if(p.x<TR.x0+.2)p.x=Math.max(p.x,TR.x0-1.2);if(p.y<=TR.y-Math.sqrt(.9-p.z*p.z)){p.st=ST.DRUM;p.x=Math.max(p.x,TR.x0+.1);enterDrum(p)}break;
+  case ST.DRUM:stepDrum(p,dt,!!S.run[1]);
+   if(p.k===5&&(p.x>=p.fx&&p.up&&p.an>.12||p.x>TR.x1-.68)){ // the turning wall throws it out through a hole
+    p.st=ST.FFALL;p.vx=0;p.vz=-TROM.rate*TR.r*Math.cos(p.an)*.7;p.vy=TROM.rate*TR.r*Math.sin(p.an)*.7;p.y=TR.y-(TR.r+.04)*Math.cos(p.an);p.z=-(TR.r+.04)*Math.sin(p.an)}
+   else if(p.x>=TR.x1-.2){p.st=ST.FALL2;p.vx=.9;p.vy=0}break;
+  case ST.FFALL:p.vy-=9.8*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;var fz=Math.max(.38,Math.min(.9,.4+(p.y-1.1)*1.25));p.z=Math.max(-fz,Math.min(fz,p.z));/* the side plates and the hopper under the drum */if(p.y<=1.25){var bi=0,bd=9;BINS_F.forEach(function(b,j){var d=Math.abs(b.x-p.x);if(d<bd){bd=d;bi=j}});S.fin[bi]=Math.min(1,S.fin[bi]+1/FCAP);p.a=false}break;
   case ST.FALL2:p.vy-=9.8*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.z*=.98;if(p.y<=BELT.y+.08){p.y=BELT.y+.08;p.st=ST.BELT;p.pk=Math.floor(Math.random()*3)}break;
   case ST.BELT:if(S.run[2])p.x+=V3*dt;p.y=BELT.y+.07*p.sy+.05;
-   if((p.k===3||p.k===4)&&p.pk>=0&&!p.miss&&p.x>=PICK[p.pk]){var k=p.pk;if(S.run[2]&&S.rej[k]<1){p.st=ST.THROW;p.u=0;p.sx0=p.x;p.sy0=p.y;p.sz0=p.z;p.tz=1.9+(Math.random()-.5)*.4;p.k_b=k}p.pk=-1}
-   if(p.st===ST.BELT&&p.x>=BELT.x1-.05){p.st=ST.IN2;p.s=.35;p.z=p.z*.8}break;
+   if((p.k===3||p.k===4)&&p.pk>=0&&!p.miss&&p.x>=PICK[p.pk]){var k=p.pk;if(S.run[2]&&S.rej[k]<1){p.st=ST.THROW;p.u=0;p.sx0=p.x;p.sy0=p.y;p.sz0=p.z;p.tz=2.15+(Math.random()-.5)*.4;p.k_b=k}p.pk=-1}
+   if(p.st===ST.BELT&&p.x>=BELT.x1-.05){p.st=ST.IN2;p.s=.2;p.z=p.z*.8;var q3=INC2.pos(p.s,p.z,.2);p.dx=p.x-q3.x;p.dy=p.y-q3.y;p.du=1}break;
   case ST.THROW:p.u+=dt/.65;var u=Math.min(p.u,1);p.x=p.sx0;p.z=p.sz0+(p.tz-p.sz0)*u;p.y=p.sy0+(1.2-p.sy0)*u+.9*4*u*(1-u);
    if(p.u>=1){S.rej[p.k_b]=Math.min(1,S.rej[p.k_b]+1/RCAP);p.a=false}break;
-  case ST.IN2:if(S.run[3])p.s+=V4*dt;var q2=INC2.pos(p.s,p.z,.2);p.x=q2.x;p.y=q2.y;if(p.s>=INC2.L-.3){p.st=ST.FALLH;p.vx=INC2.dir[0]*V4*.5+1.4;p.vy=INC2.dir[1]*V4*.2}break;
+  case ST.IN2:if(S.run[3])p.s+=V4*dt;var q2=INC2.pos(p.s,p.z,.2);p.du=Math.max(0,p.du-dt*4);p.x=q2.x+p.dx*p.du;p.y=q2.y+p.dy*p.du;if(p.s>=INC2.L-.3){p.st=ST.FALLH;p.vx=INC2.dir[0]*V4*.5+1.4;p.vy=INC2.dir[1]*V4*.2}break;
   case ST.FALLH:p.vy-=9.8*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;if(p.y<=HOP.y0+.4+S.hopper/HCAP*1.1){S.hopper=Math.min(HCAP+6,S.hopper+1);S.units++;if(p.k===3||p.k===4)S.contam++;p.a=false}break;
-  case ST.CHUTE:p.u+=dt/3.4;var uu=Math.min(p.u,1),G=BGS[p.sd],sg=p.sd?-1:1;
-   if(uu<.2){var f=uu/.2;p.x=HX+p.z0*.25*f;p.z=sg*HOPZ*f;p.y=3.6+(RIMY-3.6)*f*f}
+  case ST.CHUTE:if(p.u<.3)p.u+=dt*.3;else if(p.u>=.8)p.u+=dt*.33;else if(S.run[4]&&S.sl[p.sd].b.belt)p.u+=dt*.5*VB/9.5;/* on the belt, at the speed of the slats */var uu=Math.min(p.u,1),G=BGS[p.sd],sg=p.sd?-1:1;
+   if(uu<.2){var f=uu/.2;p.x=HX+p.z0*.25*f;p.z=sg*HOPZ*f;p.y=4.1+(RIMY+.2-4.1)*f}
    else{var lx,ly,lz,al,lt=p.z0*.9;
     if(uu<.3){var f2=(uu-.2)/.1;al=HZC+f2*.4;ly=RIMF-f2*(RIMF-1.4)}
     else if(uu<.8){var tt=(uu-.3)/.5;al=-12.06+.6+tt*(8.14-.6);ly=.85+.5+tt*5.8}
-    else{var g=(uu-.8)/.2;al=-3.92+g*.9;ly=6.65+.5-g*g*1.6}
+    else{var g=(uu-.8)/.2;al=-3.92+g*(3.92+p.tz);lt+=(p.tx-lt)*g;ly=7.15-g*g*(7.15-chamberTop(p.sd))}
     lx=lt;lz=al;
-    TV.set(lx,ly,lz).applyMatrix4(G.matrixWorld);p.x=TV.x;p.y=TV.y;p.z=TV.z}
-   if(p.u>=1)p.a=false;break}
+    TV.set(lx,ly,lz).applyMatrix4(G.matrix);p.x=TV.x;p.y=TV.y;p.z=TV.z}
+   if(p.u>=1){p.a=false;S.sl[p.sd].b.got++}break}
  }
- // baler (two balers, one each side of the line, both run; the diverter alternates between them)
+ // baler (two balers, one each side of the line, both run; the diverter shares the bottles between the ones that are filling)
  var run=!!S.run[4];
  if(run){
   var order=S.nextB?[1,0]:[0,1];
   order.forEach(function(k){stepBaler(k,dt)});
-  S.ab=(S.sl[0].b.ph!==0||S.sl[0].b.full)&&!(S.sl[1].b.ph!==0||S.sl[1].b.full)?0:((S.sl[1].b.ph!==0||S.sl[1].b.full)&&!(S.sl[0].b.ph!==0||S.sl[0].b.full)?1:(S.sl[1].bale>S.sl[0].bale?1:0));
+  S.ab=S.sl[1].bale+S.sl[1].b.got>S.sl[0].bale+S.sl[0].b.got?1:0; // the one with more in it
  }
 }
+// bottles in the drum: the wall carries each one up, it falls back, and the spiral moves it along.
+// an is the angle up the wall from the bottom, rr how far out it lies, lo and tp where it lands and lets go
+function enterDrum(p){p.rr=TR.r-.12-Math.random()*.16;p.an=Math.asin(Math.max(-.6,Math.min(.6,-p.z/p.rr)));p.lo=-.3+Math.random()*.35;p.tp=.6+Math.random()*.6;p.up=p.an<p.tp;p.fr=p.tp}
+function stepDrum(p,dt,run){
+ var a0=p.an,out=p.x>TROM.end+.05,r=p.rr;
+ if(p.up){if(run)p.an+=TROM.rate*dt;if(p.an>(out?.15:p.tp)||!run&&p.an>.35){p.up=false;p.fr=p.an}}
+ else{p.an=Math.max(p.lo,p.an-2.8*dt);if(p.an<=p.lo&&run){p.up=true;p.tp=.6+Math.random()*.6}
+  else r-=.3*Math.min(1,Math.max(0,p.fr-p.lo))*Math.sin(Math.PI*Math.max(0,Math.min(1,(p.fr-p.an)/(p.fr-p.lo+.001))))}
+ p.x+=TROM.adv*((run?TROM.rate*dt:0)-(p.an-a0));
+ if(!out){var g=TROM.gap(p.x,p.an);if(g<.2)p.x+=(.2-g)*TROM.pitch*Math.min(1,dt*4);else if(g>.8)p.x-=(g-.8)*TROM.pitch*Math.min(1,dt*4)}
+ p.y=TR.y-r*Math.cos(p.an);p.z=-r*Math.sin(p.an)}
+function ramY(v){return 6.85-4.85*sm(v)}
+function ramFor(y){var lo=0,hi=1;for(var i=0;i<30;i++){var m=(lo+hi)/2;if(ramY(m)>y)lo=m;else hi=m}return hi}
+// how high the bottles stand in the chamber before the press
+function fillTop(b){return b.top+(BC.eye-b.top)*Math.min(1,b.got/BC.need[Math.min(b.n,3)])}
+function chamberTop(k){var b=S.sl[k].b;return Math.min(fillTop(b),b.ph===3||b.ph===4?ramY(b.ram)-.15:99)}
+function startEject(b){b.ejH=(b.top-BC.floor)*FT/BALE_H;b.eject=EJT;b.finish=false}
 function stepBaler(k,dt){var q=S.sl[k],b=q.b;
-  if(b.eject>0){b.eject-=dt;if(b.eject<=0){S.bales++;q.bale=0;b.full=false;showBale(k,b.ejH)}}
-  else if(b.ph===0){if(S.hopper>=1&&!b.full&&!S.wait){b.ph=1;b.t=0;b.pend=Math.min(10,Math.floor(S.hopper/(S.sl[1-k].b.ph===0&&!S.sl[1-k].b.full?2:1)));b.pend=Math.max(1,b.pend);S.hopper-=b.pend;S.nextB=1-k;
-    for(var kk=0;kk<8;kk++){var pp=spawn();if(pp){pp.a=true;pp.st=ST.CHUTE;pp.u=-kk*.12;pp.z0=(Math.random()-.5)*2;pp.k=[0,1,2][kk%3];pp.sx=pp.sy=pp.sz=1;pp.sd=k}}}}
-  else{b.t+=dt;
-   if(b.ph===1){b.doorA=Math.max(0,Math.min(1,(b.t-2.6)/1));if(b.t>7){b.ph=2;b.t=0}}
-   else if(b.ph===2){b.doorA=Math.max(0,1-b.t/1);if(b.t>1){b.ph=3;b.t=0}}
-   else if(b.ph===3){b.platenY=PT_TOP+(pressY(k)-PT_TOP)*Math.min(1,b.t/3);if(b.t>3){b.ph=4;b.t=0}}
-   else if(b.ph===4){if(b.t>.8){b.ph=5;b.t=0}}
-   else if(b.ph===5){var top2=pressY(k);b.platenY=top2+(PT_TOP-top2)*Math.min(1,b.t/2.5);if(b.t>2.5){b.ph=0;b.t=0;q.bale+=b.pend;b.pend=0;if(q.bale>=BFULL){b.full=true;q.bale=BFULL}}}
-  }
+ var open=b.eject<=0&&(b.ph===1||b.ph===6)?1:0;b.doorA+=(open-b.doorA)*Math.min(1,dt*5);
+ // the feed conveyor runs from the chute door opening until it is shut again
+ b.belt=b.eject<=0&&(b.ph===1||b.ph===6||b.ph===2&&b.doorA>=.04);if(b.belt)BPS[k].stepBelt(VB*dt);
+ if(b.eject>0){b.eject-=dt;if(b.eject<=0){S.bales++;q.bale=0;b.full=false;b.n=0;b.top=BC.floor;showBale(k,b.ejH)}return}
+ if(b.ph===0){if(!b.full&&!S.wait)b.ph=6}
+ else if(b.ph===6){if(b.doorA>.92&&!S.wait){b.ph=1;b.acc=0}}
+ else if(b.ph===1){
+  b.acc+=dt*BC.rate;while(b.acc>=1){b.acc-=1;if(S.hopper>=1){S.hopper--;S.nextB=1-k;var pp=spawn();
+   if(pp){pp.a=true;pp.st=ST.CHUTE;pp.u=0;pp.z0=(Math.random()-.5)*2;pp.k=Math.floor(Math.random()*3);pp.sx=pp.sy=pp.sz=1;pp.rot=Math.random()*3;pp.tx=(Math.random()*2-1)*2.3;pp.tz=-1+Math.random()*2;pp.sd=k}else b.got++}}
+  if(b.got>=BC.need[b.n]||b.finish)b.ph=2} // photo eye blocked
+ else if(b.ph===2){if(b.doorA<.04&&!S.wait){b.ph=3;b.stop=b.finish&&b.got<BC.need[b.n]?Math.max(2,.7+3.4*(q.bale+b.got)/BFULL):BC.stops[b.n];b.ramT=ramFor(b.stop)}}
+ else if(b.ph===3){b.ram=Math.min(b.ramT,b.ram+BC.down*dt);if(b.ram>=b.ramT){b.ph=4;b.t=0}}
+ else if(b.ph===4){b.t+=dt;if(b.t>=BC.hold){q.bale=Math.min(BFULL,q.bale+b.got);b.got=0;b.top=b.stop-.15;b.n++;if(b.n>3||b.finish)b.full=true;b.ph=5}}
+ else if(b.ph===5){b.ram=Math.max(0,b.ram-BC.up*dt);if(b.ram<=0){b.ph=b.full?0:6;if(b.full&&b.finish)startEject(b)}}
+ b.platenY=ramY(b.ram)*FT;
 }
-function pressY(k){var top=.14*BSC+(S.sl[k].bale+S.sl[k].b.pend)/BFULL*BALE_H;return Math.max(PT_BOT,top+.24*BSC)}
 function showBale(k,ejH){var sg=k?-1:1,ob=outBales[k],X0=OX+1.4*BSC+2.0;ob.forEach(function(m){if(m.visible){m.position.x+=.95*BSC;if(m.position.x>X0+3*.95*BSC+.1)m.visible=false}});
  var m=ob[(S.bales-1)%4],sy=Math.max(.3,ejH||1);m.visible=true;m.scale.y=sy;m.position.set(X0,.5*BSC*sy,sg*BZ)}
 // ---------- visual update
 function sm(t){t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)}
-function balerVis(k){var BP=BPS[k],b=S.sl[k].b,baleM=baleMs[k],sbale=S.sl[k].bale;
+function balerVis(k){var BP=BPS[k],b=S.sl[k].b,baleM=baleMs[k];
  BP.chutePivot.rotation.x=-b.doorA*BP.CH_MAX;
  var py=b.platenY/FT;BP.platen.position.y=py;BP.rodEnd.position.y=py;var rb=py+.32;BP.rod.scale.y=BP.ROD_LEN;BP.rod.position.y=rb+BP.ROD_LEN/2;BP.pistonG.position.y=rb+BP.ROD_LEN;
  BP.swDots.forEach(function(d,i){var on=Math.abs(py-BP.SW_Y[i])<.3;d.material.color.setHex(on?0xffd400:0x55595e);d.scale.setScalar(on?1.7:1)});
- var bv=sbale+(b.ph===3?b.pend*sm(b.t/3):(b.ph>=4?b.pend:0));
- var hf=Math.max(.02,bv/BFULL*BALE_H/FT);
+ // what is in the chamber: the pressed block, and the loose bottles on it. Pressing turns the loose ones into block.
+ var lt=fillTop(b),pb=py-.15,bt=b.top,ltop=lt;
+ if((b.ph===3||b.ph===4)&&pb<lt){var sq=(pb-BC.floor)/(lt-BC.floor),pr=Math.min(1,(lt-pb)/Math.max(.01,lt-b.stop+.15));bt=BC.floor+(b.top-BC.floor)*sq;bt+=(pb-bt)*pr;ltop=pb}
+ var hf=Math.max(.02,bt-BC.floor),bv=hf>.03?1:0;
+ var im=loose[k],nl=b.got>0?Math.min(NLB,Math.round(NLB*(lt-b.top)/(BC.eye-BC.floor))):0,flat=Math.max(.35,Math.min(1,(ltop-bt)/Math.max(.01,lt-b.top)));
+ for(var li=0;li<nl;li++){var at=im.userData.at[li];tmpO.position.set(at[0],bt+(li+.5)/nl*(ltop-bt),at[1]);tmpO.rotation.set(at[3]*flat,at[2],Math.PI/2);tmpO.scale.set(flat,1,1);tmpO.updateMatrix();im.setMatrixAt(li,tmpO.matrix)}
+ im.count=nl;im.visible=nl>0;im.instanceMatrix.needsUpdate=true;
+ BP.eyeM.color.setHex(ltop>=BC.eye-.04?0xff2a2a:0x15171a);
+ // chute door cylinder and its two sensors
+ var cphi=-b.doorA*BP.CH_MAX,cc=Math.cos(cphi),cs=Math.sin(cphi);TV.set(2.2,BP.CH_Y+1.3*cc+.2*cs,BP.CH_Z+1.3*cs-.2*cc).sub(BP.chA);var cl=TV.length();TV.divideScalar(cl);
+ BP.chBody.quaternion.setFromUnitVectors(UP,TV);BP.chBody.position.copy(BP.chA).addScaledVector(TV,.35);BP.chRod.quaternion.copy(BP.chBody.quaternion);BP.chRod.scale.y=Math.max(.05,cl-.7);BP.chRod.position.copy(BP.chA).addScaledVector(TV,.7+BP.chRod.scale.y/2);
+ BP.chLeds[0].material.color.setHex(b.doorA<.04?0x39d353:0x55595e);BP.chLeds[1].material.color.setHex(b.doorA>.92?0x39d353:0x55595e);
  var th=0,doorO=0,a=-1.3;
- if(b.eject>0){var t=EJT-b.eject;doorO=t<4.8?sm(t/1):1-sm((t-4.8)/1.2);th=.45*(t<1?0:t<2.2?sm((t-1)/1.2):t<3.8?1:t<5?1-sm((t-3.8)/1.2):0);a=-1.3+4.4*sm((t-2)/1.6)}
+ if(b.eject>0){var t=EJT-b.eject;doorO=t<10.7?sm(t/.8):1-sm(t-10.7);th=.45*Math.max(0,Math.min(1,t<8.2?(t-.8)/2.5:1-(t-8.2)/2.5));a=-1.3+4.4*sm((t-3.3)/3.5)}
+ // the front feed door goes up with its counterweights while the bale comes out
+ var fy=5.95+doorO*2,wy=7-doorO*2;BP.feedPivot.position.y=fy;BP.counterRefs.forEach(function(c){c.w.position.y=wy;c.cd.scale.y=8.1-fy;c.cd.position.y=(8.7+fy)/2;c.cw.scale.y=7.8-wy;c.cw.position.y=(9+wy)/2});
  BP.baleDoor.pivot.rotation.y=-doorO*1.88;
  var ejth=th/.45*BP.EJ_MAX;BP.ejPivot.rotation.x=ejth;
  var ec=Math.cos(ejth),es=Math.sin(ejth),ejby=BP.EJ_Y+.15*ec+2.45*es,ejbz=BP.EJ_Z+.15*es-2.45*ec,ejdz=BP.EJ_CZ-ejbz,ejdy=Math.sqrt(Math.max(.01,BP.EJ_AL*BP.EJ_AL-ejdz*ejdz)),ejcy=ejby+ejdy;
  BP.ejArms.forEach(function(m){m.position.set(m.position.x,(ejby+ejcy)/2,(ejbz+BP.EJ_CZ)/2);m.rotation.x=Math.atan2(ejdz,ejdy)});
  BP.ejCrossPin.position.y=ejcy;BP.ejClevis.position.y=ejcy;
  var esc=Math.max(.02,ejcy-.12-BP.EJ_BODY_TOP+.1);BP.ejRod.scale.y=esc;BP.ejRod.position.y=BP.EJ_BODY_TOP-.1+esc/2;
- if(b.ph<2||b.ph>=4)BP.stepBelt(0);
  baleM.scale.y=hf;
  if(b.eject>0){var c=Math.cos(th),s=Math.sin(th),off=.12+hf/2;var y=BP.EJ_Y+off*c-a*s,z=BP.EJ_Z+off*s+a*c;var gr=z>1.75?hf/2:.4+hf/2;
   baleM.position.set(0,Math.max(y,gr),z);baleM.rotation.x=th*(1-Math.min(1,Math.max(0,(a+.2)/1.5)));baleM.visible=true}
- else{baleM.position.set(0,.55+hf/2,0);baleM.rotation.x=0;baleM.visible=bv>.02}}
+ else{baleM.position.set(0,.55+hf/2,0);baleM.rotation.x=0;baleM.visible=bv>0}}
 var mLampCol={run:0x2fd16b,held:0xffb300,trip:0xe53935,off:0x777777};
-var TV=new THREE.Vector3();var tmpM=new THREE.Matrix4(),tmpO=new THREE.Object3D();
+var TV=new THREE.Vector3(),UP=new THREE.Vector3(0,1,0);var tmpM=new THREE.Matrix4(),tmpO=new THREE.Object3D();
 function visuals(){
  // pile
  pile.scale.set(1,.3+.7*S.pile,1);
  // water
- if(S.water>.01){water.visible=true;var l=S.water,hz=PIT.sz+(PIT.hz-PIT.sz)*l,x0=PIT.sx0+(PIT.x0-PIT.sx0)*l*.9,x1=PIT.x1-.2;water.scale.set(x1-x0,l*PIT.depth,hz*2*.98);water.position.set((x0+x1)/2,-PIT.depth+l*PIT.depth/2,0)}else water.visible=false;
+ if(S.water>.01){water.visible=true;var l=S.water,hz=PIT.hz,x0=PIT.wall+.1,x1=PIT.x1-.02;water.scale.set(x1-x0,l*PIT.depth,hz*2*.98);water.position.set((x0+x1)/2,-PIT.depth+l*PIT.depth/2,0)}else water.visible=false;
  G_pump.visible=S.pump;
  // lamps
  for(var i=0;i<NM;i++){var st=S.trip[i]?'trip':(S.run[i]?'run':(S.en[i]&&!S.estop?'held':'off'));lamps[i].material.color.setHex(mLampCol[st])}
- eyeL.material.color.setHex((S.hopHi||S.eye)?0xe53935:0x2fd16b);
+
+ PITG.stop.press(S.estop);
  // pickers
- pickers.forEach(function(pk,i){var act=S.run[2]&&S.rej[i]<1;var t=S.t*3+i*1.7;pk.arms.forEach(function(a,j){a.rotation.x=act?-.9+.5*Math.sin(t+j*1.4):-.08});pk.g.rotation.y=act?.12*Math.sin(t*.5):0});
+ pickers.forEach(function(pk,i){var act=S.run[2]&&S.rej[i]<1;var t=S.t*3+i*1.7;pk.arms.forEach(function(a,j){a.rotation.x=act?-.9+.5*Math.sin(t+j*1.4):-.08});pk.g.rotation.y=Math.PI+(act?.12*Math.sin(t*.5):0)});
  // bins
  BINS_F.forEach(function(b,i){b.f.scale.y=Math.max(.01,S.fin[i]*.95);b.f.position.y=.2+b.f.scale.y/2});
  BINS_R.forEach(function(b,i){b.f.scale.y=Math.max(.01,S.rej[i]*1.0);b.f.position.y=.2+b.f.scale.y/2});
  // hopper fill
- var hf=Math.min(1,S.hopper/HCAP);hopFill.scale.y=Math.max(.01,hf*1.3);hopFill.position.set(HOP.x,HOP.y0+.55+hopFill.scale.y/2,0);
+ var hf=Math.min(1,S.hopper/HCAP);hopFill.scale.y=Math.max(.01,hf*1.0);hopFill.position.set(HOP.x,HOP.y0+.55+hopFill.scale.y/2,0);
  // baler
  balerVis(0);balerVis(1);
  // particles
  var n=0;for(var i=0;i<NP;i++){var p=pool[i];if(!p.a)continue;if(p.st===ST.CHUTE&&p.u<0)continue;
-  tmpO.position.set(p.x,p.y,p.z);tmpO.rotation.set(0,p.rot,p.st===ST.IN1||p.st===ST.IN2?INC1.ang*.5:0);if(p.st===ST.BELT||p.st===ST.DRUM||p.st===ST.CHUTE)tmpO.rotation.y=p.rot;tmpO.scale.set(p.sx,p.sy,p.sz);tmpO.updateMatrix();pMesh.setMatrixAt(n,tmpO.matrix);pMesh.setColorAt(n,tmpC.setHex(KC[p.k]));n++}
+  tmpO.position.set(p.x,p.y,p.z);tmpO.rotation.set(0,p.rot,p.st===ST.IN1||p.st===ST.IN2?INC1.ang*.5:0);if(p.st===ST.BELT||p.st===ST.DRUM||p.st===ST.CHUTE)tmpO.rotation.y=p.rot;if(p.st===ST.PIT)tmpO.rotation.set(p.tum,p.rot,p.tum*.6);else if(p.st===ST.IN1&&p.du>0)tmpO.rotation.set(p.tum*p.du,p.rot,p.tum*.6*p.du+INC1.ang*.5*(1-p.du));tmpO.scale.set(p.sx,p.sy,p.sz);tmpO.updateMatrix();pMesh.setMatrixAt(n,tmpO.matrix);pMesh.setColorAt(n,tmpC.setHex(KC[p.k]));n++}
  pMesh.count=n;pMesh.instanceMatrix.needsUpdate=true;pMesh.instanceColor.needsUpdate=true;
 }
 // ---------- x-ray
@@ -1550,11 +1584,17 @@ var xray=false;
 function setXray(on){xray=on;shells.forEach(function(m,i){m.transparent=on||m===mat.drum;m.opacity=on?.2:1;m.depthWrite=!on;m.needsUpdate=true});panelMats.forEach(function(m){m.transparent=on;m.opacity=on?.3:1;m.depthWrite=!on;m.needsUpdate=true})}
 panelMats.forEach(function(m){m.userData.xr=1});
 setXray(false);
+// ---------- the real line runs right to left seen from the boxes side
+// Everything above is laid out left to right, then the whole line is mirrored here. Particles, anchors and
+// group positions stay in line coordinates; use rootG.matrixWorld to get to the world. Camera views are in the world.
+rootG.scale.x=-1;rootG.updateMatrixWorld(true);
+function toWorld(a){return a.clone().applyMatrix4(rootG.matrixWorld)}
 // ---------- camera control
-var cam={th:-.3,ph:1.15,r:54,t:new THREE.Vector3(2,2,0)},goal=null;
+var cam={th:.3,ph:1.15,r:54,t:new THREE.Vector3(-2,2,0)},goal=null;
 function applyCam(){var sp=Math.sin(cam.ph);camera.position.set(cam.t.x+cam.r*sp*Math.sin(cam.th),cam.t.y+cam.r*Math.cos(cam.ph),cam.t.z+cam.r*sp*Math.cos(cam.th));camera.lookAt(cam.t)}
-var VIEWS={all:{t:[2,2,0],r:54,th:-.3,ph:1.15},pit:{t:[-11.5,0,0],r:12,th:-.55,ph:.95},trom:{t:[-3,2.2,0],r:13.5,th:-.35,ph:1.2},belt:{t:[4,1.4,-.5],r:15,th:-.2,ph:1.2},baler:{t:[19,2.4,3.3],r:15,th:1.15,ph:1.15},baler2:{t:[19,2.4,-3.3],r:15,th:1.95,ph:1.15},hand:{t:[16.9,2.8,0],r:12,th:1.57,ph:1.25}};
-function goView(k){var v=VIEWS[k];goal={t:new THREE.Vector3(v.t[0],v.t[1],v.t[2]),r:v.r,th:v.th,ph:v.ph}}
+var VIEWS={all:{t:[-2,2,0],r:54,th:.3,ph:1.15},pit:{t:[11.5,0,0],r:12,th:.55,ph:.95},rotors:{t:[13.15,-.75,0],r:4.6,th:.3,ph:.5},trom:{t:[3,2.2,0],r:13.5,th:.35,ph:1.2},spiral:{t:[2.6,2.45,0],r:5.2,th:-1.72,ph:1.36},belt:{t:[-4,1.4,-.5],r:15,th:.2,ph:1.2},baler:{t:[-19,2.4,3.3],r:15,th:-1.15,ph:1.15},baler2:{t:[-19,2.4,-3.3],r:15,th:-1.95,ph:1.15},hand:{t:[-16.9,2.8,0],r:12,th:-1.57,ph:1.25}};
+var XV=null; // the exploded view, see section-viewer.js
+function goView(k){if(XV)XV.exit(true);var v=VIEWS[k];goal={t:new THREE.Vector3(v.t[0],v.t[1],v.t[2]),r:v.r,th:v.th,ph:v.ph}}
 document.querySelectorAll('#views button').forEach(function(b){b.onclick=function(){goView(b.dataset.v);rot=false;$('rotBtn').setAttribute('aria-pressed','false')}});
 var ptr={},drag=null,rot=false;
 var cvs=renderer.domElement;
@@ -1562,43 +1602,43 @@ cvs.addEventListener('pointerdown',function(e){cvs.setPointerCapture(e.pointerId
 cvs.addEventListener('contextmenu',function(e){e.preventDefault()});
 var pinch=0;
 cvs.addEventListener('pointermove',function(e){var o=ptr[e.pointerId];if(!o)return;var ids=Object.keys(ptr);
- if(ids.length===2){ptr[e.pointerId]={x:e.clientX,y:e.clientY};var a=ptr[ids[0]],b=ptr[ids[1]],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch)cam.r=Math.max(4,Math.min(90,cam.r*pinch/d));pinch=d;drag&&(drag.moved=99);return}
+ if(ids.length===2){ptr[e.pointerId]={x:e.clientX,y:e.clientY};var a=ptr[ids[0]],b=ptr[ids[1]],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch)cam.r=Math.max(2,Math.min(90,cam.r*pinch/d));pinch=d;drag&&(drag.moved=99);return}
  var dx=e.clientX-o.x,dy=e.clientY-o.y;ptr[e.pointerId]={x:e.clientX,y:e.clientY};if(drag){drag.moved+=Math.abs(dx)+Math.abs(dy)}
  if(drag&&drag.pan){var k=cam.r*.0016;var right=new THREE.Vector3().setFromMatrixColumn(camera.matrix,0),up=new THREE.Vector3().setFromMatrixColumn(camera.matrix,1);cam.t.addScaledVector(right,-dx*k).addScaledVector(up,dy*k)}
  else{cam.th-=dx*.006;cam.ph=Math.max(.15,Math.min(1.5,cam.ph-dy*.006))}});
 function up(e){delete ptr[e.pointerId];pinch=0;if(drag&&drag.moved<6&&performance.now()-drag.t<500&&!Object.keys(ptr).length)pick(e);if(!Object.keys(ptr).length)drag=null}
 cvs.addEventListener('pointerup',up);cvs.addEventListener('pointercancel',function(e){delete ptr[e.pointerId];pinch=0;drag=null});
-cvs.addEventListener('wheel',function(e){e.preventDefault();cam.r=Math.max(4,Math.min(90,cam.r*Math.exp(e.deltaY*.0012)));goal=null},{passive:false});
+cvs.addEventListener('wheel',function(e){e.preventDefault();cam.r=Math.max(2,Math.min(90,cam.r*Math.exp(e.deltaY*.0012)));goal=null},{passive:false});
 // ---------- picking and info
 var ray=new THREE.Raycaster();ray.params.Line.threshold=.01;var sel=null,selBox=null,tagEl=$('tag');
-function pick(e){var r=cvs.getBoundingClientRect();var m=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(m,camera);
+function pick(e){var r=cvs.getBoundingClientRect();var m=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(m,camera);if(XV.on()){XV.pick(ray);return}
  var hits=ray.intersectObjects(rootG.children,true);for(var i=0;i<hits.length;i++){var o=hits[i].object;if(o===pMesh||o===water)continue;if(o.material&&o.material.userData&&o.material.userData.cage)continue;if(o.userData.part){select(o.userData.part);return}}select(null)}
-function select(id){sel=id;if(selBox){scene.remove(selBox);selBox=null}
+function select(id){if(id&&XV)XV.exit(true);sel=id;if(selBox){scene.remove(selBox);selBox=null}
  document.querySelectorAll('.part').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.id===id))});
  if(!id){tagEl.hidden=true;$('info').hidden=true;return}
- var p=parts[id];var bx=new THREE.Box3().setFromObject(p.group);selBox=new THREE.Box3Helper(bx,0xffc20e);scene.add(selBox);
+ var p=parts[id];var bx=new THREE.Box3().setFromObject(p.group);if(id==='estop')bx.expandByObject(PITG.stop.g);selBox=new THREE.Box3Helper(bx,0xffc20e);scene.add(selBox);
  tagEl.hidden=false;tagEl.textContent=p.num+'  '+p.name;
- $('info').innerHTML='<h3>'+p.name+'</h3><p>'+p.desc+'</p><div class="check"><b>What to check</b><p>'+p.check+'</p></div><div class="iact"><button class="chip" type="button" id="infoClose">Close</button></div>';$('infoClose').onclick=function(){select(null)};var ib=document.querySelector('.part[data-id="'+id+'"]');if(ib)ib.after($('info'));$('info').hidden=false;showTab('parts');setTimeout(function(){$('info').scrollIntoView({block:'nearest',behavior:'smooth'})},0)}
-var pl=$('partList'),lastGrp='';partOrder.forEach(function(id){var p=parts[id];if(p.grp!==lastGrp){lastGrp=p.grp;var hh=document.createElement('div');hh.className='ph';hh.textContent=p.grp;pl.appendChild(hh)}var b=document.createElement('button');b.className='part';b.dataset.id=id;b.setAttribute('aria-pressed','false');b.innerHTML='<span class="num">'+p.num+'</span>'+p.name;b.onclick=function(){select(id);var a=p.anchor;goal={t:new THREE.Vector3(a.x,a.y,a.z),r:Math.max(p.baler?4:10,Math.min(20,new THREE.Box3().setFromObject(p.group).getSize(new THREE.Vector3()).length()*1.2)),th:cam.th,ph:cam.ph}};pl.appendChild(b)});
+ $('info').innerHTML='<h3>'+p.name+'</h3><p>'+p.desc+'</p><div class="check"><b>What to check</b><p>'+p.check+'</p></div><div class="iact">'+(XV.has(id)?'<button class="chip" type="button" id="infoApart">Take it apart</button> ':'')+'<button class="chip" type="button" id="infoClose">Close</button></div>';if($('infoApart'))$('infoApart').onclick=function(){XV.enter(id)};$('infoClose').onclick=function(){select(null)};var ib=document.querySelector('.part[data-id="'+id+'"]');if(ib)ib.after($('info'));$('info').hidden=false;showTab('parts');setTimeout(function(){$('info').scrollIntoView({block:'nearest',behavior:'smooth'})},0)}
+var pl=$('partList'),lastGrp='';partOrder.forEach(function(id){var p=parts[id];if(p.grp!==lastGrp){lastGrp=p.grp;var hh=document.createElement('div');hh.className='ph';hh.textContent=p.grp;pl.appendChild(hh)}var b=document.createElement('button');b.className='part';b.dataset.id=id;b.setAttribute('aria-pressed','false');b.innerHTML='<span class="num">'+p.num+'</span>'+p.name;b.onclick=function(){select(id);goal={t:toWorld(p.anchor),r:Math.max(p.baler?4:10,Math.min(20,new THREE.Box3().setFromObject(p.group).getSize(new THREE.Vector3()).length()*1.2)),th:cam.th,ph:cam.ph}};pl.appendChild(b)});
 // labels
 var labEl=$('labels'),labOn=false,labs=[];partOrder.forEach(function(id){var d=document.createElement('div');d.className='lab';d.textContent=parts[id].num+' '+parts[id].name.replace(/ \(.*\)/,'');d.hidden=true;labEl.appendChild(d);labs.push({d:d,a:parts[id].anchor,id:id})});
-function updLabels(){if(!labOn)return;var w=stage.clientWidth,h=stage.clientHeight,v=new THREE.Vector3();labs.forEach(function(l){if(l.id==='pump'&&!S.pump){l.d.hidden=true;return}if(parts[l.id].baler&&cam.r>26){l.d.hidden=true;return}v.copy(l.a).project(camera);var vis=v.z<1&&Math.abs(v.x)<1.1&&Math.abs(v.y)<1.1;l.d.hidden=!vis;if(vis)l.d.style.transform='translate('+((v.x+1)/2*w)+'px,'+((1-v.y)/2*h)+'px) translate(-50%,-120%)'})}
+function updLabels(){if(!labOn)return;var w=stage.clientWidth,h=stage.clientHeight,v=new THREE.Vector3();labs.forEach(function(l){if(l.id==='pump'&&!S.pump){l.d.hidden=true;return}if(parts[l.id].baler&&cam.r>26){l.d.hidden=true;return}v.copy(l.a).applyMatrix4(rootG.matrixWorld).project(camera);var vis=v.z<1&&Math.abs(v.x)<1.1&&Math.abs(v.y)<1.1;l.d.hidden=!vis;if(vis)l.d.style.transform='translate('+((v.x+1)/2*w)+'px,'+((1-v.y)/2*h)+'px) translate(-50%,-120%)'})}
 // ---------- UI wiring
 var motorsEl=$('motors');for(var i=0;i<NM;i++){(function(i){var r=document.createElement('div');r.className='mrow';r.innerHTML='<span class="lamp" id="lamp'+i+'"></span><div class="mname"><b>M'+(i+1)+'</b> '+MN[i]+'<small id="mst'+i+'">Stopped</small></div><button class="btn" id="mbtn'+i+'" type="button">Start</button>';motorsEl.appendChild(r);$('mbtn'+i).onclick=function(){S.seq=[];S.en[i]=S.en[i]?0:1}})(i)}
-var gaugeSpec=[['Bottle pile',function(){return S.pile},0],['Pit water',function(){return S.water},WTRIP],['Hopper',function(){return S.hopper/HCAP},.9],['Bale chamber',function(){return S.bale/BFULL},1],['Fines bins',function(){return Math.max.apply(null,S.fin)},1],['Reject boxes',function(){return Math.max.apply(null,S.rej)},1]];
+var gaugeSpec=[['Bottle pile',function(){return S.pile},0],['Pit water',function(){return S.water},WTRIP],['Hopper',function(){return S.hopper/HCAP},.9],['Bale in baler A',function(){return (S.sl[0].bale+S.sl[0].b.got)/BFULL},1],['Bale in baler B',function(){return (S.sl[1].bale+S.sl[1].b.got)/BFULL},1],['Fines bins',function(){return Math.max.apply(null,S.fin)},1],['Reject boxes',function(){return Math.max.apply(null,S.rej)},1]];
 var gEl=$('gauges');gaugeSpec.forEach(function(s,i){var d=document.createElement('div');d.className='gauge';d.innerHTML='<span>'+s[0]+'</span><div class="gbar"><i id="gb'+i+'"></i></div><span id="gv'+i+'">0%</span>';gEl.appendChild(d)});
 function ui(){
  for(var i=0;i<NM;i++){var st=S.trip[i]?'trip':(S.run[i]?'run':(S.en[i]&&!S.estop?'held':'off'));$('lamp'+i).className='lamp '+(st==='off'?'':st);var s=$('mst'+i);s.textContent=S.why[i];s.className=S.trip[i]?'trip':'';$('mbtn'+i).textContent=S.en[i]?'Stop':'Start'}
  gaugeSpec.forEach(function(s,i){var v=Math.max(0,Math.min(1,s[1]()));var bar=$('gb'+i);bar.style.width=(v*100)+'%';bar.className=(s[2]&&v>=s[2]&&i>0)?'hi':'';$('gv'+i).textContent=Math.round(v*100)+'%'});
  $('stU').textContent=S.units;$('stB').textContent=S.bales;$('stC').textContent=S.contam;
  var al=[],ban=[];
- if(S.estop){al.push(['bad','E-stop pressed. Everything is off until you release it.']);ban.push(['','E-STOP'])}
+ if(S.estop){al.push(['bad','E-stop pressed. The rotors, conveyors, trommel and picking belt are off. The balers are not affected. Release it, then start the line again.']);ban.push(['','E-STOP'])}
  for(var i=0;i<NM;i++)if(S.trip[i]){al.push(['bad','M'+(i+1)+' '+MN[i]+' tripped: '+S.trip[i]+'. Fix the cause, then Reset trips.']);ban.push(['','M'+(i+1)+' TRIPPED'])}
- if(S.hopHi&&!S.eye)al.push(['','Hopper is full, so incline 2 is held and the line has backed up. This is normal if the baler is busy.']);
- if(S.eye){al.push(['bad','Hopper photo eye is blocked, so incline 2 is held and the whole line is waiting. Nothing has tripped.']);ban.push(['w','HOPPER EYE BLOCKED'])}
+ if(S.hopHi)al.push(['','The hopper is full, so the operator has stopped incline 2 and the line has backed up. This is normal if the baler is busy.']);
+
  if(S.water>.3&&S.water<WTRIP)al.push(['','Pit water is rising'+(S.pump?'; the pump is handling it.':'. At about '+Math.round(WTRIP*100)+'% it reaches the conveyor tail and trips M1 (assumed level).')]);
  if(S.pumpOn)al.push(['ok','Pit pump is running.']);
- if(S.b.full&&S.b.eject<=0)al.push(['bad','Bale is full. The baler waits until you tie and eject it.']);
+ S.sl.forEach(function(q,k){if(q.b.full&&q.b.eject<=0)al.push(['bad','Baler '+'AB'[k]+': the bale is full. The baler waits until you tie and eject it.'])});
  if(S.wait)al.push(['bad','Baler is waiting on a sensor input and will not cycle.']);
  if(S.rej.some(function(v){return v>=1}))al.push(['','A reject box is full, so its picker has stopped and contamination now passes through to the baler.']);
  if(S.fin.some(function(v){return v>=1}))al.push(['','A fines bin is full.']);
@@ -1606,13 +1646,13 @@ function ui(){
  if(!al.length)al.push(['ok','No alarms.']);
  $('alerts').innerHTML=al.map(function(a){return '<li class="'+a[0]+'">'+a[1]+'</li>'}).join('');
  $('banner').innerHTML=ban.map(function(b){return '<span class="'+b[0]+'">'+b[1]+'</span>'}).join('');
- $('estopBtn').setAttribute('aria-pressed',String(S.estop));$('fJam').setAttribute('aria-pressed',String(S.jam));$('fEye').setAttribute('aria-pressed',String(S.eye));$('fBaler').setAttribute('aria-pressed',String(S.wait));$('pumpBtn').setAttribute('aria-pressed',String(S.pump));
+ $('estopBtn').setAttribute('aria-pressed',String(S.estop));$('fJam').setAttribute('aria-pressed',String(S.jam));$('fBaler').setAttribute('aria-pressed',String(S.wait));$('pumpBtn').setAttribute('aria-pressed',String(S.pump));
 }
 $('startBtn').onclick=function(){S.estop=false;S.seq=[];var o=[4,3,2,1,0];o.forEach(function(m,k){S.seq.push({i:m,t:k===0?.01:1.2})})};
 $('stopBtn').onclick=function(){S.seq=[];S.en=[0,0,0,0,0]};
-$('estopBtn').onclick=function(){S.estop=!S.estop;if(S.estop){S.seq=[];S.en=[0,0,0,0,0]}};
+$('estopBtn').onclick=function(){S.estop=!S.estop;if(S.estop){S.seq=S.seq.filter(function(q){return q.i===4});for(var i=0;i<4;i++)S.en[i]=0}/* it does not stop the balers */};
 $('resetBtn').onclick=function(){S.trip=[null,null,null,null,null];S.jam=false;S.jamT=0;$('fJam').setAttribute('aria-pressed','false');if(S.water>=WTRIP)S.water=WTRIP-.1};
-$('fJam').onclick=function(){S.jam=!S.jam};$('fEye').onclick=function(){S.eye=!S.eye};$('fBaler').onclick=function(){S.wait=!S.wait};
+$('fJam').onclick=function(){S.jam=!S.jam};$('fBaler').onclick=function(){S.wait=!S.wait};
 $('tripBtn').onclick=function(){var s=$('tripSel');s.style.display=s.style.display==='none'?'inline-block':'none'};
 $('tripSel').onchange=function(){var i=+this.value;S.trip[i]='overload relay (manual)';this.style.display='none'};
 $('feed').oninput=function(){S.feed=this.value/100;$('feedOut').textContent=this.value+'%'};
@@ -1622,17 +1662,20 @@ $('pumpBtn').onclick=function(){S.pump=!S.pump};
 $('bailBtn').onclick=function(){S.water=Math.max(0,S.water-.12)};
 $('refillBtn').onclick=function(){S.pile=1};
 $('binBtn').onclick=function(){S.rej=[0,0,0];S.fin=[0,0,0]};
-$('ejectBtn').onclick=function(){[S.sl[S.ab],S.sl[1-S.ab]].forEach(function(q){if(q.b.ph===0&&q.bale>0&&q.b.eject<=0){q.b.ejH=q.bale/BFULL;q.b.eject=EJT}})};
+// ejects every full bale. With none full, the fuller baler presses what it has first, then ejects that
+$('ejectBtn').onclick=function(){var f=S.sl.filter(function(q){return q.b.full});
+ if(f.length)f.forEach(function(q){if(q.b.eject>0)return;if(q.b.ph===0)startEject(q.b);else q.b.finish=true});
+ else{var q=S.sl[S.ab];if(q.bale+q.b.got>0)q.b.finish=true}};
 $('xrayBtn').onclick=function(){var o=!xray;setXray(o);this.setAttribute('aria-pressed',String(o))};
 $('labBtn').onclick=function(){labOn=!labOn;this.setAttribute('aria-pressed',String(labOn));if(!labOn)labs.forEach(function(l){l.d.hidden=true})};
 $('rotBtn').onclick=function(){rot=!rot;goal=null;this.setAttribute('aria-pressed',String(rot))};
 // ---------- fault finder
 var TS=[
 {q:'Pit conveyor (M1) trips or will not start',act:function(){goView('pit')},btn:'Show bag on tail shaft',do:function(){S.jam=true},c:[['Bag, strapping or wire wrapped on the tail shaft. A black bag is visible in the slot in your pit photos.','model'],['Water in the pit reaching the tail section.','model'],['Overfed: too many bottles arriving for the belt and motor.'],['Overload relay setting or a loose motor connection.'],['Not interlocked: the trommel or a later stage is stopped, so M1 will not run.']]},
-{q:'Whole line stopped but nothing has tripped',act:function(){goView('baler')},btn:'Block the hopper eye',do:function(){S.eye=true},c:[['Hopper high-level eye blocked or dirty, so incline 2 is held and everything before it waits.','model'],['Hopper really is full because the baler is idle (bale full, waiting on a sensor).','model'],['E-stop pressed or a pull cord pulled on the picking belt.'],['A stage in the chain was stopped by hand.']]},
+{q:'Whole line stopped but nothing has tripped',act:function(){goView('baler')},btn:'Make baler wait on a sensor',do:function(){S.wait=true},c:[['The operator stopped incline 2 because the hopper is full, so everything before it waits.','model'],['The hopper is full because the baler is idle (bale full, waiting on a sensor).','model'],['Emergency stop button by the pit fence pressed. It stops the conveyors but not the balers.','model'],['A stage in the chain was stopped by hand.']]},
 {q:'Baler is idle but the hopper is full',act:function(){goView('baler')},btn:'Make baler wait on a sensor',do:function(){S.wait=true},c:[['Bale is full and waiting to be tied and ejected.','model'],['PLC waiting on a sensor input, such as the chute door position sensors.','model'],['Valve not firing or a hydraulic fault; use your detailed baler model.'],['Baler motor tripped (M5).']]},
 {q:'Pit flooded or water in the tail section',act:function(){goView('pit')},btn:'Heavy rain, no pump',do:function(){S.rain=.8;$('rain').value=80;$('rainOut').textContent='80%';S.pump=false},c:[['Heavy rain or a drain backing up; today the pit is bailed by bucket.','model'],['No automatic pump: try the pump button and compare.','model'],['Pump (once installed) blocked by bottle debris: needs a screen.'],['Float switch stuck or placed too high.']]},
-{q:'Trommel stops or sounds laboured',act:function(){goView('trom')},btn:'Trip trommel motor',do:function(){S.trip[1]='overload relay (manual)'},c:[['Drum overloaded or build-up inside raising the motor current.','model'],['Drive chain or gearbox wear, or a seized roller.'],['Held off because the picking belt or something after it has stopped.','model'],['Overload relay set too low.']]},
+{q:'Trommel stops or sounds laboured',act:function(){goView('trom')},btn:'Trip trommel motor',do:function(){S.trip[1]='overload relay (manual)'},c:[['Drum overloaded or build-up inside raising the motor current.','model'],['Drive wheel worn or slipping, gearbox wear, or a seized support or guide wheel.'],['Held off because the picking belt or something after it has stopped.','model'],['Overload relay set too low.']]},
 {q:'Contamination is getting into the bales',act:function(){goView('belt')},btn:'Fill the reject boxes',do:function(){S.rej=[1,1,1]},c:[['Reject boxes full so the pickers stopped pulling out contamination.','model'],['Belt too fast or too heavily loaded for the pickers.'],['Not enough pickers or poor lighting at the station.']]}];
 var ts=$('tsSel');TS.forEach(function(t,i){var o=document.createElement('option');o.value=i;o.textContent=t.q;ts.appendChild(o)});
 ts.onchange=function(){var o=$('tsOut');if(ts.value===''){o.innerHTML='';return}var t=TS[ts.value];o.innerHTML='<p class="note">Typical causes, most likely first. These are general checks, not RPJ history yet.</p><ol>'+t.c.map(function(c){return '<li>'+c[0]+(c[1]?'<span class="src">in model</span>':'')+'</li>'}).join('')+'</ol><div class="btns" style="margin-top:10px"><button class="btn primary" id="tsDo" type="button">'+t.btn+'</button></div>';$('tsDo').onclick=function(){t.do();t.act()}};
@@ -1643,11 +1686,15 @@ $('fsBtn').onclick=function(){if(document.fullscreenElement)document.exitFullscr
 var last=performance.now(),acc=0;
 function frame(now){requestAnimationFrame(frame);var dt=Math.min(.05,(now-last)/1000);last=now;
  for(var k=0;k<S.speed;k++)tick(dt);
- visuals();
+ hopFill.visible=!XV.on();if(XV.on())XV.step(dt);else visuals();
  if(goal){var f=1-Math.pow(.001,dt);cam.t.lerp(goal.t,f);cam.r+=(goal.r-cam.r)*f;cam.th+=(goal.th-cam.th)*f;cam.ph+=(goal.ph-cam.ph)*f;if(cam.t.distanceTo(goal.t)<.02&&Math.abs(cam.r-goal.r)<.05)goal=null}
  if(rot)cam.th+=dt*.15;
- applyCam();renderer.render(scene,camera);updLabels();acc+=dt;if(acc>.15){acc=0;ui()}}
+ applyCam();renderer.render(scene,camera);if(XV.on())XV.labels();else updLabels();acc+=dt;if(acc>.15){acc=0;ui()}}
+XV=ConveyorSections.viewer({scene:scene,camera:camera,rootG:rootG,cam:cam,stage:stage,cvs:cvs,showTab:showTab,setGoal:function(g){goal=g},home:function(){goView('all')},
+ clear:function(){select(null);rot=false;$('rotBtn').setAttribute('aria-pressed','false');labs.forEach(function(l){l.d.hidden=true})},
+ ray:function(e){var r=cvs.getBoundingClientRect();ray.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1),camera);return ray},
+ sections:{pit:{root:G_pit,parts:PITG.parts,level:PITG.level},inc1:{root:INC1.g,parts:PITPARTS,conveyor:INC1},trommel:{root:G_tr,parts:TROM.parts,level:TROM.level},belt:{root:G_belt,parts:PBELT.parts,conveyor:PBELT.conveyor},inc2:{root:INC2.g,parts:HOPPARTS,conveyor:INC2},hopper:{root:G_hop,parts:SURGE.parts},elec:{root:G_elec,parts:ELEC.parts}}});
 applyCam();ui();requestAnimationFrame(frame);
-window.__model={S:S,tick:tick,goView:goView,cam:cam,render:function(){visuals();applyCam();renderer.render(scene,camera)},select:select,setXray:setXray,pool:pool};
+window.__model={XV:XV,S:S,tick:tick,goView:goView,cam:cam,render:function(){visuals();applyCam();renderer.render(scene,camera)},select:select,setXray:setXray,pool:pool};
 })();
 </script></body></html>
