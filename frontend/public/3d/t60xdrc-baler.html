@@ -414,7 +414,7 @@ header { position: relative; }
 .info .irel .chip { text-align: left; }
 .inst-mid .gr.wide { grid-column: 1 / -1; }
 </style>
-<link rel="stylesheet" href="embed.css"><link rel="stylesheet" href="section-viewer.css"><style>.stage.apart .labels, .stage.apart .hud, .stage.apart .tip { display: none; }</style><script src="embed.js"></script><script src="section-viewer.js"></script><script src="power-unit-detail.js"></script><script src="baler-sections.js"></script>
+<link rel="stylesheet" href="embed.css"><link rel="stylesheet" href="section-viewer.css"><style>.stage.apart .labels, .stage.apart .hud, .stage.apart .tip { display: none; }</style><script src="embed.js"></script><script src="section-viewer.js"></script><script src="power-unit-detail.js"></script><script src="baler-sections.js"></script><script src="t60xdrc-model.js"></script>
 </head><body>
 
 
@@ -460,8 +460,10 @@ header { position: relative; }
           <button class="btn tgl" id="baleBtn" type="button" aria-pressed="false">Open bale door</button>
           <button class="btn tgl" id="chuteBtn" type="button" aria-pressed="false">Open chute door</button>
           <button class="btn tgl" id="enclDoorBtn" type="button" aria-pressed="false">Open enclosure door</button>
+          <button class="btn tgl" id="cboxBtn" type="button" aria-pressed="false">Open control box</button>
           <button class="btn tgl" id="boxVerBtn" type="button" aria-pressed="true" title="You have two versions of the electrical box. The inside is the same.">Box buttons on the front</button>
           <button class="btn tgl" id="guardBtn" type="button" aria-pressed="false">Remove rear channel guard</button>
+          <button class="btn tgl" id="cwBtn" type="button" aria-pressed="false">Remove door weight covers</button>
           <button class="btn tgl" id="ejBaleBtn" type="button" aria-pressed="false">Show a bale on the plate</button>
         </div></div>
         <div class="cg sw"><h3>Display</h3><div class="btns">
@@ -477,6 +479,7 @@ header { position: relative; }
           <button class="btn " id="powerBtn" type="button">Power unit view</button>
           <button class="btn " id="ejViewBtn" type="button">Ejector view</button>
           <button class="btn " id="chViewBtn" type="button">Chute door view</button>
+          <button class="btn " id="cbViewBtn" type="button">Control box view</button>
         </div></div>
         <div class="cg cgs pos"><h3>Positions</h3>
 <div class="sliders">
@@ -1694,7 +1697,7 @@ header { position: relative; }
   var scene = new THREE.Scene();
   var camera = new THREE.PerspectiveCamera(34, 1, 0.1, 200);
   var HOME_POS = new THREE.Vector3(26, 12.5, 16);
-  var HOME_TARGET = new THREE.Vector3(2.0, 6.3, -3);
+  var HOME_TARGET = new THREE.Vector3(0.5, 6.0, -3.5);
   camera.position.copy(HOME_POS);
   var controls = new THREE.OrbitControls(camera, dom);
   controls.target.copy(HOME_TARGET);
@@ -1733,1146 +1736,17 @@ header { position: relative; }
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-  /* ---------- model (feet, estimated from site photos) ---------- */
-  var parts = {};
-  var order = [];
-  var pickables = [];
-  var panelMats = [];
-
-  function M(color, o) {
-    return new THREE.MeshStandardMaterial(Object.assign({ color: color, roughness: 0.6, metalness: 0.3 }, o || {}));
-  }
-  function addPart(id, name, desc, check, explode) {
-    var g = new THREE.Group();
-    scene.add(g);
-    parts[id] = { id: id, name: name, desc: desc, check: check, group: g, explode: new THREE.Vector3(explode[0], explode[1], explode[2]), meshes: [] };
-    order.push(id);
-    return g;
-  }
-  function box(parent, w, h, d, mat, x, y, z) {
-    var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, y, z);
-    m.castShadow = true; m.receiveShadow = true;
-    parent.add(m);
-    return m;
-  }
-  function cyl(parent, r1, r2, h, mat, x, y, z, rx, rz) {
-    var m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, 28), mat);
-    m.position.set(x, y, z);
-    if (rx) m.rotation.x = rx;
-    if (rz) m.rotation.z = rz;
-    m.castShadow = true; m.receiveShadow = true;
-    parent.add(m);
-    return m;
-  }
-  function outline(mesh) {
-    mesh.add(new THREE.LineSegments(
-      new THREE.EdgesGeometry(mesh.geometry),
-      new THREE.LineBasicMaterial({ color: 0x8a6a00, transparent: true, opacity: 0.8 })
-    ));
-  }
-  function panelMat(color, o) {
-    var m = M(color, Object.assign({ transparent: true, opacity: 0.3, depthWrite: false }, o || {}));
-    panelMats.push(m);
-    return m;
-  }
-
-  /* labels seen in the photos, drawn on a small canvas. The small print is only lines */
-  function label(parent, w, h, draw, x, y, z, face) {
-    var c = document.createElement('canvas'); c.width = 256; c.height = Math.round(256 * h / w); draw(c.getContext('2d'), c.width, c.height);
-    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
-    var m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, roughness: 0.7, metalness: 0 }));
-    m.position.set(x, y, z); if (face === '+x') m.rotation.y = Math.PI / 2; if (face === '-x') m.rotation.y = -Math.PI / 2;
-    parent.add(m); return m;
-  }
-  function print(c, x, y, w, n, st) { c.fillStyle = '#6d7479'; for (var i = 0; i < n; i++) c.fillRect(x, y + i * st, w * (i % 3 === 2 ? 0.7 : 1), Math.max(2, st * 0.25)); }
-  function word(c, t, x, y, size, color) { c.fillStyle = color; c.font = '700 ' + size + 'px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, x, y); }
-  function lbMaker(c, w, h) { c.fillStyle = '#15171a'; c.fillRect(0, 0, w, h); c.strokeStyle = '#e3b21c'; c.lineWidth = 5; c.strokeRect(7, 7, w - 14, h - 14); word(c, 'Harmony', w / 2, h / 2, h * 0.45, '#e3b21c'); }
-  function lbCaution(c, w, h) { c.fillStyle = '#f5f5f0'; c.fillRect(0, 0, w, h); c.fillStyle = '#f0c419'; c.fillRect(w * 0.4, 0, w * 0.6, h * 0.24); word(c, 'CAUTION', w * 0.7, h * 0.13, h * 0.17, '#15171a'); print(c, w * 0.44, h * 0.36, w * 0.5, 5, h * 0.12); c.strokeStyle = '#c62828'; c.lineWidth = 9; c.beginPath(); c.arc(w * 0.2, h / 2, h * 0.32, 0, 7); c.moveTo(w * 0.2 - h * 0.22, h * 0.28); c.lineTo(w * 0.2 + h * 0.22, h * 0.72); c.stroke(); }
-  function lbDanger(c, w, h) { c.fillStyle = '#f5f5f0'; c.fillRect(0, 0, w, h * 0.5); c.fillStyle = '#c62828'; c.fillRect(0, 0, w, h * 0.2); word(c, 'DANGER', w / 2, h * 0.11, h * 0.15, '#fff'); print(c, w * 0.1, h * 0.27, w * 0.8, 3, h * 0.07); c.fillStyle = '#d9822b'; c.fillRect(0, h * 0.54, w, h * 0.46); print(c, w * 0.1, h * 0.62, w * 0.8, 5, h * 0.07); }
-  function lbHands(c, w, h) { c.fillStyle = '#c62828'; c.fillRect(0, 0, w, h); c.fillStyle = '#f5f5f0'; c.fillRect(w * 0.36, 0, w * 0.3, h); c.fillRect(0, 0, w, h * 0.26); word(c, 'WARNING', w / 2, h * 0.14, h * 0.2, '#15171a'); c.fillStyle = '#15171a'; c.fillRect(w * 0.44, h * 0.5, w * 0.14, h * 0.34); for (var i = 0; i < 4; i++) c.fillRect(w * (0.44 + i * 0.037), h * 0.34, w * 0.025, h * 0.2); }
-  function lbPlate(c, w, h) { c.fillStyle = '#c9d3da'; c.fillRect(0, 0, w, h); word(c, 'T60XDRC', w / 2, h * 0.17, w * 0.17, '#22262a'); print(c, w * 0.1, h * 0.3, w * 0.8, 9, h * 0.07); }
-  function lbWarn(c, w, h) { c.fillStyle = '#e9a23b'; c.fillRect(0, 0, w, h); word(c, 'WARNING', w / 2, h * 0.16, h * 0.2, '#b3261e'); print(c, w * 0.08, h * 0.34, w * 0.84, 6, h * 0.1); }
-  function lbVolt(c, w, h) { c.fillStyle = '#f0c419'; c.fillRect(0, 0, w, h); c.strokeStyle = '#15171a'; c.lineWidth = 14; c.lineJoin = 'round'; c.beginPath(); c.moveTo(w / 2, h * 0.1); c.lineTo(w * 0.92, h * 0.88); c.lineTo(w * 0.08, h * 0.88); c.closePath(); c.stroke(); c.fillStyle = '#15171a'; c.beginPath(); c.moveTo(w * 0.55, h * 0.32); c.lineTo(w * 0.4, h * 0.6); c.lineTo(w * 0.5, h * 0.6); c.lineTo(w * 0.44, h * 0.82); c.lineTo(w * 0.62, h * 0.52); c.lineTo(w * 0.51, h * 0.52); c.closePath(); c.fill(); }
-
-  var PAINT = 0xe0aa12, PAINT_DK = 0xc99508, BLACK = 0x23262a, SLOT = 0x1a1c1f, GREYTANK = 0x7e8c97, CHROME = 0xd3d7db;
-
-  /* frame and base */
-  var fr = addPart('frame', 'Frame and base',
-    'The base, the front posts, the side ribs and the open top frame (box beams all round and two cross beams that carry the cylinder plate). Together they carry the press force and keep the ram lined up.',
-    'Look for cracked welds, bent posts or ribs, and loose anchor bolts.', [0, -0.6, 0]);
-  box(fr, 6.4, 0.35, 3.4, M(PAINT_DK), 0, 0.175, 0);
-  /* the top is an open frame (photos: platen assembly): box beams all round and two cross beams that carry the cylinder plate, no lid */
-  [-1, 1].forEach(function (sx) {
-    box(fr, 0.5, 1.3, 3.2, M(PAINT), sx * 2.85, 7.95, 0);                      /* side beams */
-    box(fr, 0.06, 0.2, 0.9, M(SLOT), sx * 3.11, 8.1, 0.3);                     /* slots cut in the side beams */
-    box(fr, 0.06, 0.2, 0.9, M(SLOT), sx * 3.11, 7.75, -0.6);
-    cyl(fr, 0.1, 0.1, 0.08, M(0xb9a77a), sx * 3.13, 8.35, -1.1, 0, Math.PI / 2);
-    box(fr, 0.4, 0.15, 0.4, M(PAINT_DK), sx * 2.85, 8.67, 1.3);                   /* corner lug */
-    box(fr, 0.4, 0.15, 0.4, M(PAINT_DK), sx * 2.85, 8.67, -1.3);
-  });
-  box(fr, 6.2, 0.95, 0.5, M(PAINT), 0, 8.125, 1.35);                            /* front beam: a gap below it shows the plate connection above the feed door */
-  box(fr, 6.2, 1.3, 0.4, M(PAINT), 0, 7.95, -1.4);                              /* rear beam */
-  [-1, 1].forEach(function (sz) { box(fr, 6.2, 0.6, 0.45, M(PAINT), 0, 8.3, sz * 0.85); });   /* cross beams under the cylinder plate */
-  box(fr, 2.2, 0.3, 0.5, M(BLACK), 0, 7.47, 1.38);                              /* black cylinder plate seen in the gap above the feed door (photo) */
-  [-0.52, 0, 0.52].forEach(function (x) {                                       /* three bolts in notches along the bottom of the front beam */
-    box(fr, 0.34, 0.26, 0.05, M(SLOT), x, 7.8, 1.61);
-    var bh = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.12, 6), M(0x9aa2a8, { metalness: 0.5, roughness: 0.5 }));
-    bh.position.set(x, 7.78, 1.58); fr.add(bh);
-  });
-  box(fr, 0.3, 7.0, 0.3, M(PAINT), -3.1, 3.85, 1.55);
-  box(fr, 0.3, 7.0, 0.3, M(PAINT), 3.1, 3.85, 1.55);
-  /* both sides (photos): upright box ribs, a band tying them together, a lifting eye, and a skid rail with sloped ends under each side */
-  function profile(pts, thick, x, hole) {
-    var sh = new THREE.Shape(); pts.forEach(function (q, i) { if (i) sh.lineTo(q[0], q[1]); else sh.moveTo(q[0], q[1]); }); sh.closePath();
-    if (hole) { var hp0 = new THREE.Path(); hp0.absarc(hole[0], hole[1], hole[2], 0, Math.PI * 2, true); sh.holes.push(hp0); }
-    var m = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: false }), M(PAINT_DK));
-    m.rotation.y = -Math.PI / 2; m.position.x = x + thick / 2; m.castShadow = m.receiveShadow = true; fr.add(m); return m;
-  }
-  [-1, 1].forEach(function (sd) {
-    [[-1.05, 7.3], [-0.55, 8.6], [0.1, 8.6]].forEach(function (q) { box(fr, 0.36, q[1] - 0.35, 0.18, M(PAINT), sd * 3.25, (q[1] + 0.35) / 2, q[0]); });
-    profile([[-2.5, 0], [2.45, 0], [2.05, 0.42], [-2.5, 0.42]], 0.12, sd * 3.42);
-    var oct = []; for (var oi = 0; oi < 8; oi++) { var oa = (oi + 0.5) * Math.PI / 4; oct.push([-0.24 + Math.cos(oa) * 0.27, 6.05 + Math.sin(oa) * 0.27]); }
-    profile(oct, 0.1, sd * 3.48, [-0.24, 6.05, 0.14]);
-    box(fr, 0.34, 0.12, 0.12, M(PAINT_DK), sd * 3.26, 5.82, -0.24);
-  });
-  box(fr, 0.07, 0.62, 1.4, M(PAINT), 3.465, 3.62, -0.51);                       /* tie band, right side, with the model plate and a warning */
-  box(fr, 0.07, 0.62, 0.8, M(PAINT), -3.465, 4.05, -0.82);                      /* the shorter one on the left side */
-  label(fr, 0.32, 0.5, lbPlate, 3.504, 3.62, -0.05, '+x');
-  label(fr, 0.42, 0.3, lbWarn, 3.504, 3.7, -0.55, '+x');
-  [0.95, 1.75, 2.55, 3.35].forEach(function (y) { box(fr, 0.3, 0.06, 1.2, M(PAINT_DK), -3.24, y, 0.8); });   /* plates between the front post and the ribs, left side */
-
-  /* baling chamber walls */
-  var ch = addPart('chamber', 'Baling chamber',
-    'The steel walls that hold the material while the platen compresses it into a bale.',
-    'Look for bulging walls, worn liners and material packed into the corners.', [0, 0, 0]);
-  var w1 = box(ch, 0.14, 6.95, 3.0, panelMat(0xb58808), -3.0, 3.825, 0);
-  var w2 = box(ch, 0.14, 6.95, 3.0, panelMat(0xb58808), 3.0, 3.825, 0);
-  /* rear wall: vertical slats with gaps for the tie wires (photo: power unit - back 2) */
-  var w3s = [];
-  for (var si = 0; si < 10; si++) {
-    var sx = -2.7 + si * 0.6;
-    var sl3 = box(ch, 0.4, 4.35, 0.14, panelMat(PAINT), sx, 2.525, -1.43);
-    box(ch, 0.14, 4.35, 0.2, panelMat(PAINT_DK), sx, 2.525, -1.55);
-    w3s.push(sl3);
-  }
-  var w4 = box(ch, 6.0, 0.3, 0.14, panelMat(PAINT), 0, 7.15, -1.43);
-  var w5 = box(ch, 0.6, 2.3, 0.14, panelMat(PAINT), -2.7, 5.85, -1.43);
-  var w6 = box(ch, 0.6, 2.3, 0.14, panelMat(PAINT), 2.7, 5.85, -1.43);
-  outline(w1); outline(w2); w3s.forEach(outline); outline(w4); outline(w5); outline(w6);
-
-  /* doors (hinged on the left, as in the front photo) */
-  function bar(parent, w, y, z) { box(parent, w, 0.12, 0.1, M(PAINT_DK), w / 2, y, z); }
-  function makeDoor(id, name, desc, check, cy, h, w, explode) {
-    var g = addPart(id, name, desc, check, explode);
-    var pivot = new THREE.Group();
-    pivot.position.set(-3.0, cy, 1.58);
-    g.add(pivot);
-    var d = box(pivot, w, h, 0.14, panelMat(PAINT), w / 2, 0, 0);
-    outline(d);
-    return { pivot: pivot, mesh: d, h: h, w: w };
-  }
-  var feed = makeDoor('feed', 'Feed door',
-    'The large upper front door. The operator pushes it up to open it, and the counterweights on both sides make that easy.',
-    'Check that it slides freely in its guides, stays up when lifted and closes fully.', 5.95, 2.7, 5.9, [0, 2.6, 5.2]);
-  feed.pivot.position.z = 1.74;
-  box(feed.pivot, 0.5, 0.12, 0.12, M(BLACK), -0.05, 1.35, 0);
-  box(feed.pivot, 0.5, 0.12, 0.12, M(BLACK), 6.05, 1.35, 0);
-  bar(feed.pivot, 5.9, 1.29, 0.1); bar(feed.pivot, 5.9, -0.15, 0.1); bar(feed.pivot, 5.9, -0.72, 0.1); bar(feed.pivot, 5.9, -1.29, 0.12);
-  for (var vs = 0; vs < 15; vs++) [-0.89, -1.1].forEach(function (y) { box(feed.pivot, 0.045, 0.17, 0.03, M(SLOT), 4.3 + vs * 0.092, y, 0.065); });   /* vent slots, two rows (photos) */
-  label(feed.pivot, 1.0, 0.42, lbMaker, 2.95, 0.85, 0.076);
-  label(feed.pivot, 0.85, 0.34, lbCaution, 1.3, -1.0, 0.076);
-  (function () {                                                                /* the bent handle bar across the bottom (photo) */
-    var pts = [[0.5, -1.2, 0.2], [2.2, -1.06, 0.3], [3.7, -1.06, 0.3], [5.4, -1.2, 0.2]].map(function (q) { return new THREE.Vector3(q[0], q[1], q[2]); });
-    var t = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.035, 8, false), M(BLACK)); t.castShadow = true; feed.pivot.add(t);
-    [2.2, 3.7].forEach(function (x) { box(feed.pivot, 0.05, 0.2, 0.05, M(BLACK), x, -1.16, 0.26); });
-  })();
-
-  var bale = makeDoor('bale', 'Bale door',
-    'The lower door that opens so the finished bale can be tied off and taken out. The openings in the upper part are the tie slots for the wire.',
-    'Check the hinges and latch, that the door closes fully, and that the tie slots are clear.', 2.45, 4.2, 6.0, [0, -0.3, 5.2]);
-  bale.mesh.material = panelMat(PAINT);                                           /* solid yellow normally, see-through with See inside */
-  /* deep open shelves (photos): two rows of five pockets with a tie-wire slot by each divider, and two long shelves below */
-  [2.04, 1.05, 0.06, -0.96, -1.98].forEach(function (y) { box(bale.pivot, 6.0, 0.11, 0.36, panelMat(PAINT), 3.0, y, 0.24); });
-  [0.05, 5.95].forEach(function (x) { box(bale.pivot, 0.1, 4.13, 0.36, panelMat(PAINT), x, 0.03, 0.24); });
-  [1.545, 0.555].forEach(function (y) {
-    for (var j = 1; j < 5; j++) {
-      box(bale.pivot, 0.06, 0.88, 0.32, panelMat(PAINT_DK), j * 1.2, y, 0.22);
-      box(bale.pivot, 0.07, 0.82, 0.02, M(SLOT), j * 1.2 + 0.1, y, 0.075);
-      cyl(bale.pivot, 0.02, 0.02, 0.9, M(0x9aa2a8, { metalness: 0.6 }), j * 1.2 - 0.06, y, 0.36);
-    }
-  });
-  for (var hk = 0; hk < 9; hk++) cyl(bale.pivot, 0.095, 0.095, 0.4, panelMat(hk % 2 ? PAINT : PAINT_DK), 0, -1.84 + hk * 0.46, 0.08);   /* hinge barrels down the whole edge */
-
-  /* rear catchment area and chute door */
-  var cat = addPart('catchment', 'Catchment area',
-    'The small enclosed area at the back where the conveyor drops the bottles before they go into the chamber.',
-    'Look for bottles and debris jammed in the corners, and for cracks or bends in the plates.', [0, 2.0, -4.0]);
-  box(cat, 0.12, 3.1, 2.0, panelMat(PAINT), -2.5, 5.95, -2.5);
-  box(cat, 0.12, 3.1, 2.0, panelMat(PAINT), 2.5, 5.95, -2.5);
-  box(cat, 5.12, 0.12, 2.0, M(PAINT), 0, 7.5, -2.5);
-  var cfloor = box(cat, 4.9, 0.12, 2.2, M(PAINT_DK), 0, 4.5, -2.5);
-  cfloor.rotation.x = 0.25;
-
-  box(cat, 5.0, 0.85, 0.08, panelMat(PAINT), 0, 4.8, -3.5);                     /* low back wall, with the bolted cover (photo of the chute sensors) */
-  (function () {
-    function t(m) { m.userData.tag = 'cover'; return m; }
-    t(box(cat, 1.5, 0.62, 0.04, M(PAINT), 1.45, 4.8, -3.56));
-    [-0.68, 0, 0.68].forEach(function (x) { [-0.25, 0.25].forEach(function (y) { t(cyl(cat, 0.03, 0.03, 0.03, M(0x9aa2a8, { metalness: 0.6 }), 1.45 + x, 4.8 + y, -3.59, Math.PI / 2, 0)); }); });
-  })();
-  [-1, 1].forEach(function (sd) { box(cat, 0.1, 0.12, 2.0, M(PAINT_DK), sd * 2.6, 7.42, -2.5); box(cat, 0.06, 2.95, 0.12, M(PAINT_DK), sd * 2.58, 5.9, -2.0); });   /* rim and seam on the sides */
-
-  var chute = addPart('chute', 'Chute door',
-    'The door between the chute (catchment) box and the chamber. It is hinged along its bottom edge and drops open toward the back, so the bottles slide over it into the chamber. The rear chute cylinder pulls it open and pushes it shut, and it must be fully closed before the press runs. A magnet on its side lets the two sensors on the chute box know where it is.',
-    'Check the hinge, the cylinder lug and that the door closes fully and squarely. Look for bottles or strapping jammed in the opening or under the door, and check the magnet is still fixed to the door.', [0, 0.5, -2.0]);
-  var CH_Y = 4.7, CH_Z = -1.53, CH_H = 2.3, CH_MAX = 1.25;
-  var chutePivot = new THREE.Group();
-  chutePivot.position.set(0, CH_Y, CH_Z);
-  chute.add(chutePivot);
-  box(chutePivot, 4.8, CH_H, 0.1, M(PAINT_DK), 0, CH_H / 2, 0);
-  box(chutePivot, 4.8, 0.14, 0.14, M(PAINT), 0, CH_H - 0.07, -0.05);
-  [-1, 1].forEach(function (sd) { box(chutePivot, 0.06, CH_H, 0.35, M(PAINT), sd * 2.37, CH_H / 2, -0.2); });
-  cyl(chutePivot, 0.07, 0.07, 4.9, M(0x8f979e, { metalness: 0.7 }), 0, 0.03, 0, 0, Math.PI / 2);
-  box(chutePivot, 0.1, 0.3, 0.34, M(BLACK), 2.2, 1.3, -0.2);
-  box(chutePivot, 0.03, 0.1, 0.26, M(BLACK), 2.41, 1.54, -0.42);
-  box(chutePivot, 0.05, 0.12, 0.12, M(0xc62828), 2.42, 1.54, -0.49);      /* magnet: placed so it stops behind the lower sensor when the door is open. No photo shows it */
-
-  /* counterweights for the feed door, running in grooves on both sides */
-  var counter = addPart('counter', 'Door counterweights',
-    'A steel door weight on each side of the baler, set inside a weight pocket (channel) built into the side of the frame, balances the feed door so the operator can push it up. A chain runs from each weight up over a chain pulley at the top to the door, so the weights go down as the door goes up.',
-    'Check the chains and chain pulleys for wear, that the weights move freely inside the channels, and that the channels are clear of debris.', [0, 0, 3.5]);
-  var counterRefs = [];
-  [-1, 1].forEach(function (sd) {
-    var cz = 1.0;                                  /* built into the side of the frame, behind the front face */
-    /* side-open steel channel; the weight rides inside it and is seen from the side only */
-    box(counter, 0.06, 5.0, 0.6, M(PAINT_DK), sd * 3.05, 5.5, cz);
-    box(counter, 0.5, 5.0, 0.06, M(PAINT_DK), sd * 3.3, 5.5, cz - 0.3);
-    box(counter, 0.5, 0.08, 0.6, M(PAINT_DK), sd * 3.3, 8.04, cz);
-    box(counter, 0.5, 0.08, 0.6, M(PAINT_DK), sd * 3.3, 2.96, cz);
-    var wgt = box(counter, 0.28, 1.2, 0.4, M(0x2c2f33), sd * 3.4, 7.0, cz);
-    box(counter, 0.06, 0.8, 0.6, M(PAINT_DK), sd * 3.05, 8.4, cz);
-    box(counter, 0.5, 0.8, 0.06, M(PAINT_DK), sd * 3.3, 8.4, cz - 0.3);
-    cyl(counter, 0.16, 0.16, 0.12, M(BLACK), sd * 3.25, 8.4, cz, Math.PI / 2, 0);
-    var cd = cyl(counter, 0.035, 0.035, 1, M(0x16181a), sd * 3.1, 8.5, cz, 0, 0);
-    var cw = cyl(counter, 0.035, 0.035, 1, M(0x16181a), sd * 3.4, 8.5, cz, 0, 0);
-    box(feed.pivot, 0.12, 0.12, 0.8, M(BLACK), 3 + sd * 3.1, 0.3, 1.0 - 1.74 + 0.4);   /* link from the door arm back to the chain */
-    counterRefs.push({ w: wgt, cd: cd, cw: cw });
-  });
-
-  /* platen, guide posts and ram rod */
-  var ramPart = addPart('ram', 'Platen, guide posts and rod',
-    'The platen is the steel plate that presses down on the material. Its fingers fit between the slats of the chamber floor. The chrome rod joins it to the piston inside the cylinder. The piston has two black bearing bands and a tan seal that stop oil leaking past it. Turn on See inside to look through the cylinder at the piston and seals. The two flat-sided posts ride up with the platen.',
-    'Look for scoring on the rod, wear on the platen and guides, and oil leaks at the rod seal.', [-13, 0, 0]);
-  var platen = new THREE.Group();
-  ramPart.add(platen);
-  box(platen, 5.6, 0.4, 2.7, M(0x7d8790), 0, 0, 0);
-  /* rod socket (photo): a square pad on the platen with a raised ring round a round recess; four threaded holes in the floor take the rod bolts */
-  box(platen, 1.5, 0.12, 1.5, M(0x5a636b), 0, 0.26, 0);
-  var collar = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.62, 0.13, 32), M(0x4f5861)); collar.position.set(0, 0.385, 0); collar.castShadow = true; platen.add(collar);
-  cyl(platen, 0.47, 0.47, 0.012, M(0x20262b), 0, 0.325, 0);
-  [0.7, 2.27, 3.84, 5.41].forEach(function (a) { cyl(platen, 0.06, 0.06, 0.014, M(0x07090a), 0.33 * Math.cos(a), 0.327, 0.33 * Math.sin(a)); });
-  [[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]].forEach(function (p) { cyl(platen, 0.07, 0.07, 0.08, M(0x9aa2a8), p[0], 0.8, p[1]); });
-  /* guide posts: tall square tubes the width of the cylinder, with triangular gussets at the foot (photo of the platen assembly) */
-  var DEEP = { roughness: 0.92, metalness: 0.04 };
-  [-1, 1].forEach(function (sd) {
-    box(platen, 1.1, 7.0, 0.8, M(0x0b0d0f, DEEP), sd * 1.7, 3.5, 0);
-    box(platen, 1.3, 0.2, 1.0, M(0x0b0d0f, DEEP), sd * 1.7, 0.3, 0);
-    var tri = new THREE.Shape(); tri.moveTo(0, 0); tri.lineTo(-sd * 0.8, 0); tri.lineTo(0, 1.6);
-    [0.4, -0.46].forEach(function (zz) {
-      var g = new THREE.Mesh(new THREE.ExtrudeGeometry(tri, { depth: 0.06, bevelEnabled: false }), M(0x0b0d0f, DEEP));
-      g.position.set(sd * 1.15, 0.2, zz); platen.add(g);
-    });
-  });
-  for (var fi = 0; fi < 11; fi++) { var fw = fi === 5 ? 0.8 : 0.34; box(platen, fw, 0.45, 2.5, M(0x6a747d), -2.55 + fi * 0.51, -0.42, 0); }
-  /* rear guide plates (photos): a steel plate on each back corner of the platen with a puck on its end, riding in a channel behind the chamber */
-  var WPUCK2 = M(0xd9d2bd, { roughness: 0.8 });
-  [-1, 1].forEach(function (sd) {
-    box(platen, 0.14, 0.7, 0.55, M(0xaeb6bd, { metalness: 0.6, roughness: 0.35 }), sd * 2.55, 0.15, -1.62);
-    box(platen, 0.14, 0.18, 0.3, M(0x3a424a), sd * 2.55, 0.58, -1.55);
-    box(platen, 0.3, 0.5, 0.22, WPUCK2, sd * 2.55, 0.15, -1.78);
-    /* two side guides on each end of the platen: a puck on a bracket, running against the chamber side wall */
-    [-1, 1].forEach(function (zz) {
-      box(platen, 0.18, 0.4, 0.55, WPUCK2, sd * 2.89, 0.1, zz * 0.65);
-      box(platen, 0.4, 0.1, 0.7, M(BLACK), sd * 2.72, 0.32, zz * 0.65);
-    });
-  });
-  var rodGrp = addPart('ramrod', 'Ram rod and piston',
-    'The chrome rod joins the platen to the piston inside the cylinder. The piston has two black bearing bands and a tan seal that stop oil leaking past it. The rod ends in a flange that seats in a round socket on the platen and is held by 4 bolts that come up from below. In the exploded view the rod and piston come away from the platen, with the cylinder cap beside them.',
-    'Look for scoring, pitting or rust on the rod, oil on the rod below the cap (a sign of worn seals), and a bent rod. Check the piston seals when the cylinder is rebuilt.', [-5.5, 0, 0]);
-  var rodEnd = new THREE.Group(); rodGrp.add(rodEnd);                              /* the bottom end of the rod, moves with the platen */
-  cyl(rodEnd, 0.43, 0.43, 0.12, M(0x3a3f44, { metalness: 0.3, roughness: 0.6 }), 0, 0.38, 0);   /* rod end flange */
-  [0.7, 2.27, 3.84, 5.41].forEach(function (a) {
-    var bh = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.07, 6), M(0x9aa2a8, { metalness: 0.5, roughness: 0.4 }));
-    bh.position.set(0.355 * Math.cos(a), 0.475, 0.355 * Math.sin(a)); rodEnd.add(bh);
-    cyl(rodEnd, 0.035, 0.035, 0.1, M(0x9aa2a8), 0.33 * Math.cos(a), 0.32, 0.33 * Math.sin(a));
-  });
-  var rod = cyl(rodGrp, 0.28, 0.28, 1, M(0xe3e7ea, { metalness: 0.15, roughness: 0.3, emissive: 0x3a3f44 }), 0, 4, 0);
-  var RAM_TOP = 6.85, RAM_TRAVEL = 4.85, ROD_LEN = 5.62;
-  /* piston on the top end of the rod (from your photo): rod shoulder, rusty steel flanges, two black bearing bands, a tan seal and the stud end */
-  var pistonG = new THREE.Group(); rodGrp.add(pistonG); pistonG.scale.set(1, 0.6, 1);
-  [[0.34, 0.12, 0xe3e7ea], [0.43, 0.06, 0x9a6a4a], [0.43, 0.14, 0x15171a], [0.40, 0.04, 0x2a2420], [0.43, 0.10, 0xd9c39a], [0.40, 0.04, 0x2a2420], [0.43, 0.14, 0x15171a], [0.43, 0.06, 0x9a6a4a], [0.20, 0.15, 0xb8bec3]].reduce(function (y, p) {
-    cyl(pistonG, p[0], p[0], p[1], M(p[2], { metalness: 0.1, roughness: 0.5 }), 0, y + p[1] / 2, 0); return y + p[1];
-  }, 0);
-
-  /* main hydraulic cylinder */
-  var cylPart = addPart('cylinder', 'Hydraulic cylinder',
-    'The big black cylinder rising above the head. Its square base plate is bolted to the underside of the top frame with 12 bolts and nuts, so the whole platen assembly is lifted up from inside the chamber and bolted in place. Bore 10 in, rod 6 in, stroke 52 in, and about 235,620 lb of press force (manual p.37). It turns oil pressure into the downward press force on the ram.',
-    'Check for leaks at the seals and ports, and for the ram creeping down on its own.', [0, 3.4, 0]);
-  /* the cylinder plate is bolted UNDER the top frame (the platen assembly is lifted up from the chamber and bolted in place); the tube rises through the gap between the cross beams */
-  cyl(cylPart, 0.52, 0.52, 6.0, panelMat(0x0e1012, DEEP), 0, 10.9, 0);                /* cylinder tube */
-  cyl(cylPart, 0.57, 0.57, 0.22, M(0x0b0d0f, DEEP), 0, 14.0, 0);                         /* top cap */
-  box(cylPart, 1.9, 0.25, 1.9, panelMat(0x0b0d0f, DEEP), 0, 7.875, 0);                          /* square plate under the beams */
-  BalerSections.PLATE.forEach(function (q) {                                    /* 12 bolts (manual p.42), heads and shanks show below the plate */
-    var nut = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.1, 6), M(0x9aa2a8, { metalness: 0.5, roughness: 0.5 }));
-    nut.position.set(q[0], 7.7, q[1]); cylPart.add(nut);
-  });
-  /* hose ports (photos): a round welded boss on the tube side with a threaded fitting; bottom one just above the base weld, top one just under the top weld seam */
-  [[8.3, false], [13.5, true]].forEach(function (pc) {
-    cyl(cylPart, 0.2, 0.2, 0.34, M(BLACK), 0.62, pc[0], 0, 0, Math.PI / 2);
-    cyl(cylPart, 0.15, 0.15, 0.14, M(0x9aa2a8, { metalness: 0.5, roughness: 0.4 }), 0.78, pc[0], 0, 0, Math.PI / 2);
-    var hx = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.12, 6), M(0xb8bec3, { metalness: 0.5, roughness: 0.4 }));
-    hx.rotation.z = Math.PI / 2; hx.position.set(0.7, pc[0], 0); cylPart.add(hx);
-    if (pc[1]) { var sm = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.025, 6, 40), M(0x1a1c1f)); sm.rotation.x = Math.PI / 2; sm.position.set(0, 13.72, 0); cylPart.add(sm); }  /* weld seam below the top cap */
-  });
-
-  /* weld between the cylinder tube and the base plate: heavy multi-pass bead (photos), a known leak point */
-  var weldPart = addPart('cylweld', 'Cylinder base weld (weak point)',
-    'The heavy multi-pass weld that joins the bottom of the cylinder tube to its thick base plate. It carries the full press load every cycle, and in your photos it shows rough rust-coloured beads all the way round.',
-    'This weld has leaked before. Look for oil weeping or staining around the whole bead, hairline cracks, pitting or rust bleeding out of the seam. Clean it first so fresh oil shows. A cracked weld means the cylinder needs a proper repair or replacement, not just a re-tightened fitting.', [0, 3.4, 0]);
-  [[8.03, 0.56, 0.06], [8.1, 0.54, 0.045], [8.15, 0.53, 0.035]].forEach(function (w) {
-    var t = new THREE.Mesh(new THREE.TorusGeometry(w[1], w[2], 8, 40), M(0x7a5f4c, { roughness: 0.9 }));
-    t.rotation.x = Math.PI / 2; t.position.set(0, w[0], 0); weldPart.add(t);
-  });
-
-  /* cylinder cap (gland): screws into the base of the cylinder, has seals and a rod scraper (photos) */
-  var capPart = addPart('cylcap', 'Cylinder cap with seals and rod scraper',
-    'The cap goes over the rod and screws into the threaded bore at the base of the cylinder to seal it. A big flange with three welded lugs lets it be turned with a spanner, and an O-ring seals the flange to the cylinder. Inside the bore are rod seals that stop oil escaping, and a scraper (wiper) at the outer end that cleans the rod every time it comes back in. Turn on See inside to see the threaded body and seals inside the base.',
-    'Look for oil weeping around the flange or down the rod, a worn or torn scraper, scoring on the rod, and a loose cap. The seals and scraper are wear parts: replace them if the rod is leaking or comes back in dirty.', [-5.5, -1.2, 0]);
-  var capSteel = M(0x7a5a45, { metalness: 0.3, roughness: 0.6 });
-  cyl(capPart, 0.62, 0.62, 0.14, capSteel, 0, 7.68, 0);
-  for (var li = 0; li < 3; li++) { var la = Math.PI / 2 + li * 2.094; var lug = box(capPart, 0.2, 0.12, 0.14, capSteel, 0.66 * Math.cos(la), 7.68, 0.66 * Math.sin(la)); lug.rotation.y = -la; }
-  cyl(capPart, 0.42, 0.42, 0.2, M(0x8c8f92, { metalness: 0.5, roughness: 0.45 }), 0, 7.51, 0);
-  cyl(capPart, 0.335, 0.335, 0.07, M(0x15171a), 0, 7.4, 0);                      /* rod scraper */
-  cyl(capPart, 0.53, 0.53, 0.03, M(0x15171a), 0, 7.76, 0);                       /* O-ring */
-  cyl(capPart, 0.49, 0.49, 0.2, panelMat(0x9aa2a8), 0, 7.85, 0);                 /* threaded body, inside the base */
-  [7.8, 7.88].forEach(function (yy) { cyl(capPart, 0.31, 0.31, 0.035, M(0xd9c39a), 0, yy, 0); });   /* rod seals */
-  cyl(capPart, 0.3, 0.3, 0.025, M(0x2a2420), 0, 7.84, 0);
-
-  /* wear block holders: three black boxes round each guide post (side, front, back), each holding a solid puck (photos of the top frame underside) */
-  var wearPart = addPart('wear', 'Wear blocks (guide post holders)',
-    'Six black boxes are welded to the underside of the top frame, three round each guide post: one on the outside, one at the front and one at the back. Each box holds a solid wear block, a hard plastic puck, that the guide post slides against. They stop the platen shifting sideways or twisting while it presses.',
-    'Look for worn or cracked blocks, blocks that have shifted in their boxes, and a loose gap between a block and the post. Replace worn blocks in pairs.', [0, 3.4, 0]);
-  var WPUCK = M(0xd9d2bd, { roughness: 0.8 });
-  var wearPucks = { px: [], nx: [], front: [], rear: [] };
-  [-1, 1].forEach(function (sd) {
-    box(wearPart, 0.3, 0.7, 0.9, M(BLACK), sd * 2.45, 7.6, 0);
-    wearPucks[sd > 0 ? 'px' : 'nx'].push(box(wearPart, 0.22, 0.5, 0.6, WPUCK, sd * 2.37, 7.6, 0));
-    [-1, 1].forEach(function (zz) {
-      box(wearPart, 1.0, 0.7, 0.3, M(BLACK), sd * 1.7, 7.6, zz * 0.65);
-      wearPucks[zz > 0 ? 'front' : 'rear'].push(box(wearPart, 0.7, 0.5, 0.22, WPUCK, sd * 1.7, 7.6, zz * 0.51));
-      box(wearPart, 1.2, 0.5, 0.3, M(PAINT), sd * 1.7, 7.75, zz * 0.95);
-    });
-  });
-
-  /* rear guide channels: part of the baler frame (yellow, welded in). The platen's rear guide plates slide in them, and the 3 limit switches sit in the +x one. A black guard covers them. */
-  [-1, 1].forEach(function (sd) {
-    box(fr, 0.08, 5.55, 0.6, panelMat(PAINT), sd * 2.26, 4.475, -1.75);
-    box(fr, 0.7, 5.55, 0.08, panelMat(PAINT), sd * 2.55, 4.475, -2.04);
-    box(fr, 0.16, 5.55, 0.06, panelMat(PAINT), sd * 2.78, 4.475, -1.5);
-    box(fr, 0.16, 5.55, 0.06, panelMat(PAINT), sd * 2.32, 4.475, -1.5);
-  });
-  var guardPart = addPart('changuard', 'Rear channel guard',
-    'A black guard that covers the rear guide channels on both sides, with the limit switches inside the right-hand one. It keeps hands and loose material away from the moving platen plates and protects the switches. Take the guard off (it comes away in the exploded view) to get at the channels and switches.',
-    'Check the guard is fitted and secure before running. Look for bent panels, and for dirt or bottle plastic packed in behind it. Remove it only with the power locked off.', [0, 0, -4.5]);
-  [-1, 1].forEach(function (sd) {
-    box(guardPart, 1.05, 4.0, 0.06, panelMat(BLACK), sd * 2.68, 2.4, -2.2);
-    box(guardPart, 0.6, 1.7, 0.06, panelMat(BLACK), sd * 2.905, 5.25, -2.2);     /* beside the chute box */
-    box(guardPart, 0.06, 5.7, 1.0, panelMat(BLACK), sd * 3.2, 3.25, -1.69);
-    [[0.6, -1.3], [5.95, -1.3], [0.6, -2.05], [5.95, -2.05]].forEach(function (q) { cyl(guardPart, 0.04, 0.04, 0.05, M(0x9aa2a8, { metalness: 0.6 }), sd * 3.24, q[0], q[1], 0, Math.PI / 2); });
-  });
-
-
-  /* feed conveyor (inclined, at the back) */
-  var conv = addPart('conveyor', 'Feed conveyor',
-    'The inclined conveyor at the back that carries the bottles up to the catchment area.',
-    'Check the guards, belt or chain and rollers, test the emergency stops, and clear any build-up.', [0, 0.5, -7.0]);
-  var BW = 4.6;                       /* belt width (ft): the manual shows about 77.5 in; trimmed to fit the catchment opening */
-  var BB = 4.52;                      /* the belt itself */
-  var HEAD_Y = 0.28, HEAD_R = 0.2, TAIL_Y = 0.2, TAIL_R = 0.28, BT = 0.03;   /* middle and radius of the head and tail rollers, and the belt thickness. Both give a belt top at 0.51 */
-  /* the path of a belt or chain round two wheels, seen from the side as [z, y]. s runs along the top from A to B, round B, back underneath, and round A */
-  function loopPath(A, ra, C, rb) {
-    var dz = C[0] - A[0], dy = C[1] - A[1], D = Math.sqrt(dz * dz + dy * dy), th = Math.atan2(dy, dz), half = Math.acos((ra - rb) / D);
-    var run = Math.sqrt(D * D - (rb - ra) * (rb - ra)), up = th + half, dn = th - half, s1 = run, s2 = s1 + 2 * half * rb, s3 = s2 + run, L = s3 + (2 * Math.PI - 2 * half) * ra;
-    function on(c, rr, a) { return [c[0] + Math.cos(a) * rr, c[1] + Math.sin(a) * rr, a - Math.PI / 2]; }      /* the third number is the way it is heading */
-    function mix(p, q, k) { return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2]]; }
-    return { L: L, s1: s1, s2: s2, s3: s3, up: up, dn: dn, at: function (s) {
-      s = ((s % L) + L) % L;
-      if (s < s1) return mix(on(A, ra, up), on(C, rb, up), s / run);
-      if (s < s2) return on(C, rb, up - (s - s1) / rb);
-      if (s < s3) return mix(on(C, rb, dn), on(A, ra, dn), (s - s2) / run);
-      return on(A, ra, dn - (s - s3) / ra);
-    } };
-  }
-  var bed = box(conv, BB - 0.08, 0.9, 9.1, M(PAINT), 0, 3.3, -7.67);      /* stops short of the rollers, so the belt can turn round them */
-  bed.rotation.x = -0.62;
-  [1, -1].forEach(function (sx) {
-    box(bed, 0.12, 1.6, 10.6, panelMat(PAINT_DK), sx * (BW / 2 + 0.115), 0.35, 0);     /* side plate */
-    box(bed, 0.12, 0.05, 10, M(PAINT_DK), sx * 2.25, 0.56, 0);                          /* strip beside the belt */
-  });
-  [[5, HEAD_Y, HEAD_R], [-5, TAIL_Y, TAIL_R]].forEach(function (q) {
-    cyl(bed, q[2], q[2], BB - 0.4, M(CHROME), 0, q[1], q[0], 0, Math.PI / 2);
-    var hd = q[0] > 0; cyl(bed, 0.09, 0.09, hd ? 5.88 : 5.76, M(CHROME), hd ? 0.06 : 0, q[1], q[0], 0, Math.PI / 2);   /* its shaft, out to a bearing on each side. The head one is longer on the motor side, for the sprocket */
-  });
-  /* tall side boards (photos), with a lip along the top, a seam, and pairs of fins round an oval hole */
-  [1, -1].forEach(function (sx) {
-    var X = sx * (BW / 2 + 0.12);
-    box(bed, 0.07, 0.95, 6.2, M(PAINT), X, 1.6, 1.9);
-    box(bed, 0.2, 0.06, 6.2, M(PAINT), X + sx * 0.06, 2.08, 1.9);
-    box(bed, 0.16, 0.06, 6.2, M(PAINT_DK), X + sx * 0.1, 1.12, 1.9);
-    [3.1, -0.35].forEach(function (z) {
-      [-0.22, 0.22].forEach(function (d) { box(bed, 0.16, 0.92, 0.05, M(PAINT_DK), X + sx * 0.1, 1.6, z + d); });
-      cyl(bed, 0.13, 0.13, 0.02, M(0x3a3f45), X + sx * 0.04, 1.85, z, 0, Math.PI / 2);
-    });
-    label(bed, 0.75, 0.42, lbHands, X + sx * 0.042, 1.6, 4.35, sx > 0 ? '+x' : '-x');
-  });
-  label(bed, 1.0, 0.44, lbMaker, BW / 2 + 0.162, 1.6, 1.3, '+x');
-  label(bed, 0.5, 0.72, lbDanger, BW / 2 + 0.162, 1.6, 0.35, '+x');
-  /* the rubber belt: one loop round both rollers */
-  var beltPath = loopPath([-5, TAIL_Y], TAIL_R + BT, [5, HEAD_Y], HEAD_R + BT);
-  (function () {
-    function trace(shape, p) { for (var i = 0; i < 240; i++) { var s = i < 40 ? p.s1 + (p.s2 - p.s1) * i / 40 : i < 80 ? p.s2 + (p.s3 - p.s2) * (i - 40) / 40 : i < 200 ? p.s3 + (p.L - p.s3) * (i - 80) / 120 : p.s1 * (i - 200) / 40; var q = p.at(s); if (i) shape.lineTo(q[0], q[1]); else shape.moveTo(q[0], q[1]); } shape.closePath(); return shape; }
-    var sh = trace(new THREE.Shape(), beltPath); sh.holes.push(trace(new THREE.Path(), loopPath([-5, TAIL_Y], TAIL_R + 0.004, [5, HEAD_Y], HEAD_R + 0.004)));
-    var g = new THREE.ExtrudeGeometry(sh, { depth: BB, bevelEnabled: false }); g.translate(0, 0, -BB / 2); g.rotateY(-Math.PI / 2);
-    var m = new THREE.Mesh(g, M(0x1b1d20)); m.castShadow = m.receiveShadow = true; bed.add(m);
-  })();
-  var beltRun = new THREE.Group(); bed.add(beltRun);
-  var cleats = [], CN = 44, CP = beltPath.L / CN;            /* cross-slats all the way round. Each one stands on the belt */
-  for (var ci = 0; ci < CN; ci++) {
-    var cg = new THREE.Group(), load = new THREE.Group(); beltRun.add(cg); cg.add(load); cg.userData.load = load;
-    box(cg, BB - 0.16, 0.2, 0.12, M(0x2e3236), 0, 0.09, 0);
-    var nb = ci % 3 === 0 ? 0 : (ci % 3);
-    for (var bi = 0; bi < nb; bi++) {
-      var bc = [0x9ec9e8, 0x6cb36a, 0xe8eef2][(ci + bi) % 3];
-      var bt = new THREE.Group(); load.add(bt);
-      cyl(bt, 0.11, 0.11, 0.5, M(bc), 0, 0, 0, 0, Math.PI / 2);
-      cyl(bt, 0.05, 0.05, 0.16, M(bc), 0.33, 0, 0, 0, Math.PI / 2);
-      bt.position.set(((ci * 7 + bi * 11) % 9 - 4) * 0.42, 0.11, -0.3 - bi * 0.18);
-      bt.rotation.y = ((ci * 5 + bi * 3) % 7 - 3) * 0.25;
-    }
-    cleats.push(cg);
-  }
-  var beltOff = 0;
-  function moveBelt() {
-    for (var i = 0; i < CN; i++) {
-      var d = (i * CP + beltOff) % beltPath.L, q = beltPath.at(d), c = cleats[i];
-      c.position.set(0, q[1], q[0]); c.rotation.x = -q[2];
-      c.userData.load.visible = d > 0.5 && d < beltPath.s1;    /* bottles ride on the top only, and drop off at the head */
-    }
-  }
-  moveBelt();
-  [[-10.26, 0.9], [-7.0, 3.22]].forEach(function (L) {
-    [-1, 1].forEach(function (sx) { box(conv, 0.25, L[1], 0.25, M(0x3a3f45), sx * (BW / 2 + 0.2), L[1] / 2, L[0]); });
-  });
-
-  /* conveyor hydraulic drive motor (photos: orbital motor bolted to the side of the conveyor frame at the head end) */
-  var cMot = addPart('convmotor', 'Conveyor drive motor (hydraulic)',
-    'The conveyor is driven by a hydraulic motor bolted to the +x side of the conveyor frame near the head (top) end, just below the bearing of the head roller. A chain on the outside of the side plate joins it to the head roller. Two hoses run from it to its own conveyor valve on the power unit. Oil one way runs the belt forward; that valve controls it.',
-    'Check the motor and its two hose fittings for weeping oil, the mounting bolts for tightness, and its shaft bearing for noise or heat. If the belt will not run, check the conveyor E-stop and valve before the motor.', [4.5, 1.0, 0]);
-  var mg = new THREE.Group(); cMot.add(mg);
-  mg.position.copy(bed.position); mg.rotation.x = bed.rotation.x;
-  var XS = BW / 2 + 0.2;                                    /* outside face of the side rail */
-  box(mg, 0.1, 1.25, 2.1, M(PAINT), XS + 0.05, 0.35, 4.4);   /* mounting plate */
-  box(mg, 0.4, 0.07, 1.2, M(PAINT), XS + 0.28, -0.34, 3.7);   /* angle under the motor */
-  var MOTC = 0xd4a20a;
-  box(mg, 0.05, 0.84, 0.84, M(MOTC, { roughness: 0.5 }), XS + 0.42, 0.06, 3.86);                      /* the plate the motor bolts to, standing off the side plate */
-  [[-0.3, 3.5], [0.42, 3.5]].forEach(function (q) { cyl(mg, 0.05, 0.05, 0.32, M(MOTC, { roughness: 0.5 }), XS + 0.25, q[0], q[1], 0, Math.PI / 2); });   /* spacers */
-  cyl(mg, 0.36, 0.36, 0.5, M(MOTC, { roughness: 0.5 }), XS + 0.69, 0.08, 3.9, 0, Math.PI / 2);      /* motor body */
-  cyl(mg, 0.44, 0.44, 0.24, M(MOTC, { roughness: 0.5 }), XS + 1.02, 0.08, 3.9, 0, Math.PI / 2);     /* end cap */
-  for (var mb = 0; mb < 7; mb++) {
-    var ma = mb / 7 * Math.PI * 2, mh = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.07, 6), M(0x8a6a00, { metalness: 0.6 }));
-    mh.rotation.z = Math.PI / 2; mh.position.set(XS + 1.17, 0.08 + Math.cos(ma) * 0.3, 3.9 + Math.sin(ma) * 0.3); mg.add(mh);
-  }
-  box(mg, 0.3, 0.28, 0.45, M(0x8c8f94, { metalness: 0.6 }), XS + 0.64, -0.12, 3.35);      /* port block */
-  cyl(mg, 0.06, 0.06, 0.3, M(0xb08a2a, { metalness: 0.6 }), XS + 0.64, -0.22, 3.05, Math.PI / 2, 0);
-  cyl(mg, 0.06, 0.06, 0.3, M(0xb08a2a, { metalness: 0.6 }), XS + 0.64, -0.02, 3.05, Math.PI / 2, 0);
-  cMot.updateMatrixWorld(true); mg.updateMatrixWorld(true);
-  function mw(x, y, z) { var v = mg.localToWorld(new THREE.Vector3(x, y, z)); return [v.x, v.y, v.z]; }
-  var mp1 = mw(XS + 0.64, -0.22, 2.9), mp2 = mw(XS + 0.64, -0.02, 2.9);
-  hose(cMot, [mp1, [mp1[0] + 0.5, mp1[1] - 0.5, mp1[2] - 0.2], [3.7, 4.5, -4.6], [4.7, 4.55, -4.3], [6.2, 4.3, -3.9], [7.2, 3.7, -3.75], [7.55, 3.15, -3.75], [7.7, 2.98, -3.84]], 0.05);
-  hose(cMot, [mp2, [mp2[0] + 0.6, mp2[1] - 0.5, mp2[2] - 0.3], [3.8, 4.4, -4.75], [4.8, 4.5, -4.5], [6.3, 4.2, -4.1], [7.25, 3.6, -3.95], [7.55, 3.1, -3.95], [7.7, 2.98, -4.0]], 0.05);
-
-  /* a toothed wheel lying across x, with a gap between two teeth pointing along +z */
-  function gearGeo(n, rp, thick, tooth) {
-    var sh = new THREE.Shape(), st = Math.PI * 2 / n;
-    for (var i = 0; i < n; i++) [[-0.2, -tooth], [0.2, -tooth], [0.4, tooth], [0.6, tooth]].forEach(function (q, k) {
-      var a = (i + q[0]) * st, rr = rp + q[1]; if (i || k) sh.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); else sh.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
-    });
-    var g = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: false }); g.translate(0, 0, -thick / 2); g.rotateY(-Math.PI / 2); return g;
-  }
-
-  /* one bearing at each end of the head and tail rollers. The one by the motor is in the photos: square black plate, four bolts, adjusting bolt */
-  var cBr = addPart('convbrg', 'Conveyor roller bearings (4)',
-    'A bearing at each end of the head roller and the tail roller. Each has a square black plate held by four bolts. The bolt beside it moves the bearing to tighten the belt and keep it running straight.',
-    'Grease them and listen for rumbling. Feel for heat after a run. Check the four bolts, the collar and the adjusting bolt are tight. Turn both sides by the same amount, or the belt will run to one side.', [0, 1.2, 0]);
-  var bg = new THREE.Group(); cBr.add(bg); bg.position.copy(bed.position); bg.rotation.x = bed.rotation.x;
-  function bearing(sx, face, y, z, tag) {
-    function t(m) { m.userData.tag = tag; return m; }
-    var X = function (d) { return sx * (face + d); }, HP = Math.PI / 2, in_ = z > 0 ? -1 : 1;
-    t(box(bg, 0.07, 0.5, 0.5, M(0x1a1c1f), X(0.035), y, z));
-    t(cyl(bg, 0.21, 0.21, 0.09, M(0x1a1c1f), X(0.11), y, z, 0, HP));
-    if (tag !== 'headR') t(cyl(bg, 0.13, 0.13, 0.07, M(0x3a3d41, { metalness: 0.7 }), X(0.19), y, z, 0, HP));                                    /* collar. On the motor side the sprocket is here */
-    [-0.19, 0.19].forEach(function (a) { [-0.19, 0.19].forEach(function (b) { t(cyl(bg, 0.035, 0.035, 0.05, M(0x9aa2a8, { metalness: 0.6 }), X(0.09), y + a, z + b, 0, HP)); }); });
-    t(cyl(bg, 0.025, 0.025, 0.4, M(0x9aa2a8, { metalness: 0.7 }), X(0.07), y, z + in_ * 0.45, HP, 0));                                         /* adjusting bolt */
-    t(cyl(bg, 0.045, 0.045, 0.05, M(0x9aa2a8, { metalness: 0.7 }), X(0.07), y, z + in_ * 0.64, HP, 0));
-    t(box(bg, 0.14, 0.2, 0.05, M(PAINT), X(0.07), y, z + in_ * 0.42));                                                                           /* the lug it screws through */
-  }
-  bearing(1, XS + 0.1, HEAD_Y, 5, 'headR'); bearing(-1, XS - 0.025, HEAD_Y, 5, 'headL');
-  bearing(1, XS - 0.025, TAIL_Y, -5, 'tailR'); bearing(-1, XS - 0.025, TAIL_Y, -5, 'tailL');
-
-  /* drive chain (told by the user: on the outside of the side plate. The photos show the toothed wheel on the head shaft, without its chain): motor shaft to head roller shaft */
-  var cCh = addPart('convchain', 'Conveyor drive chain and sprockets',
-    'The chain that joins the hydraulic motor to the head roller. The motor turns one sprocket, and the chain turns the other one on the end of the head roller shaft. It runs on the outside of the side plate, and passes behind the motor.',
-    'With the power locked out, check the chain is not slack or dry. Look for stiff links, hooked teeth, a loose sprocket or a missing key. Keep plastic and wire out of it. Keep hands and loose clothing away when it runs.', [2.2, 1.0, 0]);
-  var cg0 = new THREE.Group(); cCh.add(cg0); cg0.position.copy(bed.position); cg0.rotation.x = bed.rotation.x;
-  var chainStep = (function () {
-    var CX = XS + 0.32, P = 0.0785, NA = 11, NB2 = 13, ra = P * NA / (2 * Math.PI), rb = P * NB2 / (2 * Math.PI);
-    var A = [3.9, 0.08], Bc = [5.0, HEAD_Y], path = loopPath(A, ra, Bc, rb), at = path.at, L = path.L, N = 2 * Math.round(L / P / 2), pitch = L / N;
-    function join(list) {                                      /* one shape per link keeps it light */
-      var pos = [], nor = [];
-      list.forEach(function (g) { g = g.toNonIndexed(); pos.push.apply(pos, g.attributes.position.array); nor.push.apply(nor, g.attributes.normal.array); });
-      var o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); return o;
-    }
-    function linkGeo(w) {
-      var a = new THREE.BoxGeometry(0.014, 0.05, pitch + 0.036), b = a.clone(); a.translate(w, 0, 0); b.translate(-w, 0, 0);
-      var c = new THREE.CylinderGeometry(0.022, 0.022, 0.09, 10); c.rotateZ(Math.PI / 2); c.translate(0, 0, -pitch / 2); return join([a, b, c]);
-    }
-    var geo = [linkGeo(0.045), linkGeo(0.03)], mat = [M(0x5f666c, { metalness: 0.6 }), M(0xa3abb1, { metalness: 0.6 })], links = [];
-    for (var i = 0; i < N; i++) { var m = new THREE.Mesh(geo[i % 2], mat[i % 2]); m.userData.tag = 'chain'; m.position.x = CX; cg0.add(m); links.push(m); }
-    function wheel(n, rr, c, bore) {
-      var g = new THREE.Group(); g.position.set(CX, c[1], c[0]); cg0.add(g);
-      var t = new THREE.Mesh(gearGeo(n, rr, 0.035, 0.02), M(0x4a5056, { metalness: 0.6 })); g.add(t);
-      cyl(g, bore * 1.45, bore * 1.45, 0.12, M(0x4a5056, { metalness: 0.6 }), 0, 0, 0, 0, Math.PI / 2);
-      box(g, 0.125, 0.035, 0.035, M(0xc9a63a, { metalness: 0.5 }), 0, bore, 0);                       /* key */
-      return g;
-    }
-    var wa = wheel(NA, ra, A, 0.055), wb = wheel(NB2, rb, Bc, 0.09);
-    cyl(wb, 0.12, 0.12, 0.07, M(0x4a5056, { metalness: 0.6 }), 0.075, 0, 0, 0, Math.PI / 2);            /* hub on the outside (photo) */
-    cyl(cg0, 0.055, 0.055, 0.2, M(0xb9bec3, { metalness: 0.7 }), CX + 0.03, A[1], A[0], 0, Math.PI / 2);   /* motor shaft */
-    var S0 = 0;
-    function pose(d) {
-      S0 = (S0 + d) % (L * NA * NB2);
-      links.forEach(function (m, k) {
-        var p = at(k * pitch + S0), q = at((k + 1) * pitch + S0);
-        m.position.z = (p[0] + q[0]) / 2; m.position.y = (p[1] + q[1]) / 2; m.rotation.x = -Math.atan2(q[1] - p[1], q[0] - p[0]);
-      });
-      wb.rotation.x = (S0 - path.s1) / rb - path.up; wa.rotation.x = (S0 - path.s3) / ra - path.dn;
-    }
-    pose(0);
-    return function (belt) { pose(belt * rb / (HEAD_R + BT)); };         /* belt travel to chain travel: same shaft, different radius */
-  })();
-
-  /* conveyor pull-cord emergency stop (photos: cable along the side of the conveyor to a red e-stop switch at the hopper end) */
-  var cEs = addPart('convestop', 'Conveyor pull-cord emergency stop',
-    'A steel cable runs the full length of the conveyor on the +x side, held in eyebolts along the top of the side board. Pulling it anywhere along the conveyor trips the red emergency stop switch at the hopper end, which stops the baler. A slack, snapped or tripped cable keeps the machine from starting.',
-    'Pull the cable at several points to confirm it trips the switch. Check the eyebolts and spring are secure, the cable is tight but not over-tight, and the switch has been reset (twist or pull to release) after any trip.', [4.0, 1.5, 0]);
-  var eg = new THREE.Group(); cEs.add(eg);
-  eg.position.copy(bed.position); eg.rotation.x = bed.rotation.x;
-  var EX = XS + 0.2, EY = 1.95;                              /* close along the top of the side board */
-  [4.7, 3.6, 2.2, 0.8, -0.5].forEach(function (z) {
-    cyl(eg, 0.02, 0.02, 0.22, M(0x888d93, { metalness: 0.7 }), EX - 0.1, EY, z, 0, Math.PI / 2);
-    var er = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.014, 8, 16), M(0x888d93, { metalness: 0.7 })); er.position.set(EX, EY, z); eg.add(er);     /* eyebolt */
-  });
-  cyl(eg, 0.014, 0.014, 5.5, M(0xc9cdd2, { metalness: 0.8, roughness: 0.3 }), EX, EY, 1.95, Math.PI / 2, 0);   /* cable */
-  cyl(eg, 0.035, 0.035, 0.3, M(0x2a2d31), EX, EY, -0.65, Math.PI / 2, 0);        /* spring and clamp by the switch */
-  box(eg, 0.3, 0.32, 0.36, M(0xe0a800), EX + 0.02, EY - 0.02, -1.0);             /* switch box at the hopper end */
-  cyl(eg, 0.16, 0.16, 0.04, M(0xf0b800), EX + 0.19, EY - 0.02, -1.0, 0, Math.PI / 2);
-  cyl(eg, 0.11, 0.12, 0.13, M(0xc62828, { roughness: 0.4 }), EX + 0.26, EY - 0.02, -1.0, 0, Math.PI / 2);   /* red mushroom */
-  cyl(eg, 0.045, 0.045, 0.14, M(0x1a1c1f), EX + 0.02, EY - 0.24, -1.0, 0, 0);    /* cable gland */
-  (function () {                                                                /* the switch's own cable, clipped along the side */
-    var pts = [[EX + 0.02, 1.65, -1.0], [EX + 0.08, 1.15, -1.1], [EX, 0.85, -0.7], [EX - 0.08, 0.95, 0.2], [EX - 0.08, 0.98, 1.6], [EX - 0.08, 0.95, 2.6], [EX, 0.5, 3.0], [EX + 0.1, -0.1, 3.0]].map(function (q) { return new THREE.Vector3(q[0], q[1], q[2]); });
-    var t = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.03, 8, false), M(0x1a1c1f)); eg.add(t);
-  })();
-
-  /* feed hopper: wide at the tail end of the belt, narrowing to belt width (manual p.37 plan view) */
-  var hop = addPart('hopper', 'Feed hopper',
-    'The wide hopper at the low end of the conveyor. Bottles are dumped in here and collect, then the belt cross-slats pick them up and carry them up the incline to the rear loading chute.',
-    'Check the hopper walls for bends or sharp edges, clear jammed bottles and wire, and keep the area around the tail roller clean.', [0, 0.2, -9.0]);
-  var hp = new THREE.Group(); hop.add(hp);
-  hp.position.set(0, 3.3, -7.67); hp.rotation.x = -0.62;
-  var HZ0 = -5, HZ1 = -1.2, HW0 = 6.4, HW1 = BW + 0.3, HH = 2.0;
-  var hlen = Math.sqrt(Math.pow(HZ1 - HZ0, 2) + Math.pow((HW0 - HW1) / 2, 2)), hang = Math.atan2((HW0 - HW1) / 2, HZ1 - HZ0);
-  [1, -1].forEach(function (sx) {
-    var wall = box(hp, 0.1, HH, hlen, M(PAINT), sx * (HW0 + HW1) / 4, 0.45 + HH / 2, (HZ0 + HZ1) / 2);
-    wall.rotation.y = -sx * hang;
-    box(hp, 0.16, 0.12, hlen, M(PAINT_DK), sx * (HW0 + HW1) / 4, 0.45 + HH, (HZ0 + HZ1) / 2).rotation.y = -sx * hang;
-  });
-  box(hp, HW0, HH - 0.3, 0.1, M(PAINT), 0, 0.6 + HH / 2, HZ0 - 0.05);      /* starts above the belt, so the cleats pass under it */
-  box(hp, HW0, 0.12, 0.16, M(PAINT_DK), 0, 0.45 + HH, HZ0 - 0.05);
-  box(hp, HW0 - 0.2, 0.05, HZ1 - HZ0, M(0x3a3f45), 0, 0.46, (HZ0 + HZ1) / 2);
-  /* heap of bottles */
-  var hrnd = 7;
-  function rnd() { hrnd = (hrnd * 16807) % 2147483647; return hrnd / 2147483647; }
-  [[0x9ec9e8, 55], [0x6cb36a, 40], [0xe8eef2, 45]].forEach(function (c) {
-    var im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.11, 0.5, 8), M(c[0]), c[1]);
-    var d = new THREE.Object3D();
-    for (var i = 0; i < c[1]; i++) {
-      var zz = HZ0 + 0.35 + rnd() * 2.9, t = (zz - HZ0) / 3.2;
-      var wmax = (HW0 / 2 - 0.3) - t * 1.0, hmax = 1.3 * (1 - t * 0.85);
-      d.position.set((rnd() * 2 - 1) * wmax, 0.62 + rnd() * hmax, zz);
-      d.rotation.set(rnd() * 3.1, rnd() * 3.1, rnd() * 3.1);
-      d.updateMatrix(); im.setMatrixAt(i, d.matrix);
-    }
-    hp.add(im);
-  });
-  [[-1, -4.8], [1, -4.8]].forEach(function (L) { box(hop, 0.25, 0.7, 0.25, M(0x3a3f45), L[0] * 3.0, 0.35, -11.9); });
-
-  /* power unit: rebuilt from the manual (p.28 photos and numbered parts list) plus your photos */
-  var SIL = 0xaeb5bb, GREY = 0x7e8c97, GREY_DK = 0x5d6872, VALVE = 0x1f2226;
-  function pu(id, num, name, desc, check, explode, anchor) {
-    var g = addPart(id, name, desc, check, explode);
-    parts[id].group_ = 'power'; parts[id].num = num; parts[id].anchor = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
-    return g;
-  }
-  function eu(id, item, name, pn, desc, check, explode, anchor) {
-    var g = addPart(id, name, desc, check, explode);
-    parts[id].group_ = 'elec'; parts[id].num = 'E' + item; parts[id].anchor = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
-    parts[id].pn = pn;
-    parts[id].ref = 'Item ' + item + ' in the electrical box on power unit drawing, manual page 43 (Illustration 4, serial T60XDRC-0342 and later).';
-    return g;
-  }
-  /* the unit itself is drawn in power-unit-detail.js from the site photos; each piece goes under its part here */
-  var PU = PowerUnitDetail.build(THREE), PUX = 6.4, PUZ = -3.5;
-  function placeUnit() {
-    Object.keys(PU.parts).forEach(function (id) {
-      var d = PU.parts[id], own = {}, w = new THREE.Group();
-      /* own materials for each part, so lighting one up does not light the others */
-      d.group.traverse(function (o) {
-        if (!o.isMesh) return;
-        var m = own[o.material.uuid];
-        if (!m) { m = own[o.material.uuid] = o.material.clone(); }
-        o.material = m;
-      });
-      if (id === 'pu_elec') d.group.traverse(function (o) { for (var q = o; q; q = q.parent) if (o.isMesh && (o.userData.tag === 'shell' || q === PU.doors[0])) { var c = o.material.clone(); o.material = c; panelMats.push(c); break; } });
-      w.position.set(PUX, 0, PUZ); w.add(d.group); parts[id].group.add(w);
-      parts[id].anchor = d.at.clone().add(w.position);
-    });
-    setBox('front');
-  }
-  /* the two versions of the electrical box. Hidden shapes also move to a layer that clicks do not reach */
-  var boxVer = 'front', boxCopies = [];
-  function showVer(o, on) { o.visible = on; o.traverse(function (m) { if (m.isMesh) m.layers.set(on ? 0 : 31); }); }
-  function setBox(v) {
-    boxVer = v;
-    Object.keys(PU.parts).forEach(function (id) {
-      PU.parts[id].group.traverse(function (o) { if (o.userData.ver) showVer(o, o.userData.ver === v); });
-      parts[id].anchor = (v === 'front' && PU.alt[id] || PU.parts[id].at).clone().add(new THREE.Vector3(PUX, 0, PUZ));
-    });
-    boxCopies.forEach(function (c) { showVer(c.g, c.ver === v); });
-  }
-  function hose(parent, pts, r, color) {
-    var curve = new THREE.CatmullRomCurve3(pts.map(function (q) { return new THREE.Vector3(q[0], q[1], q[2]); }));
-    var t = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, r, 8, false), M(color || 0x111214, { roughness: 0.8, metalness: 0.1 }));
-    t.castShadow = true;
-    t.userData.curve = curve;
-    parent.add(t);
-    return t;
-  }
-
-  /* 1 oil tank (with skid and round access cover) */
-  var pTank = pu('pu_tank', '1', 'Oil tank',
-    'The grey steel reservoir the whole power unit sits on. It holds the hydraulic oil (Harmony lists a 100 gallon reservoir) and carries the motor, pump and valves on its top. A round access cover on each end comes off for cleaning.',
-    'Check the oil level at the sight gauge, look for leaks or weeping at the seams and cover, and keep the top and sides clean so leaks show up.', [0, -0.4, 0], [6.4, 1.15, -2.35]);
-
-  pu('pu_skid', 'K', 'Skid with end braces',
-    'The steel floor the motor, pumps and tank stand on. A sloping brace at each end ties it to the top of the tank. The slots in the ends are for forklift forks, and the lugs are for lifting it.',
-    'Look for cracked welds, bent braces and oil lying on the floor plate. Keep bottles and rubbish off it, because they block the air to the motor.', [0, -0.4, 0], [0, 0, 0]);
-  parts.pu_skid.ref = 'In your photos of the power unit. The manual gives it no number.';
-  pu('valve_mid', 'X', 'Middle valve (use not confirmed)',
-    'A solenoid valve on its own small block, between the cooler and the valves by the return filter. It is clear in your photos, but nothing in them or in the manual shows what it runs.',
-    'Find out what it runs before working on it: follow its hoses, or watch which one moves when its coil lights. Check the coil plugs are dry and look for oil at the base.', [0, 2.4, 1.2], [0, 0, 0]);
-  parts.valve_mid.ref = 'In your photos of the power unit (back and right side). Not in the manual drawings.';
-
-  /* 2 sight gauge */
-  var pSight = pu('pu_sight', '2', 'Oil tank sight gauge',
-    'A vertical gauge on the motor side of the tank, at the electrical box end, that shows how much oil is in it.',
-    'Read the level with the press at the top. Top up if it is low and look into why. Milky or dark oil needs attention.', [-0.5, 0, 1.2], [4.95, 1.0, -2.3]);
-
-  /* 12 suction filter */
-  var pFilt = pu('pu_filter', '12', 'Suction line, shut-off valve and filter',
-    'The large line that brings oil from the bottom of the tank, behind the motor, to the pump. It has a lever valve to close it for repairs. The suction filter is where the line leaves the tank.',
-    'The valve must be fully open before the motor is started: running with it closed ruins the pump. Check for leaks and replace the filter on schedule. A noisy pump can mean a blocked suction filter.', [-1.4, 0, 0], [4.45, 1.1, -3.5]);
-
-  /* motor (not numbered in the manual list) + 10 nameplate + 6 wiring */
-  var pMotor = pu('pu_motor', 'M', 'Electric motor',
-    'The large electric motor that drives the hydraulic pump. It sits on two rails on the skid beside the tank, with a slotted fan cover on the electrical box end.',
-    'Keep the fan cowl clear of dust and bottles, listen for bearing noise, feel for excess heat, and check the mounting bolts.', [-0.8, 1.6, 0], [5.4, 1.3, -5.5]);
-
-  var pName = pu('pu_nameplate', '10', 'Motor nameplate',
-    'The metal plate on the motor with its rating: voltage, current, speed and phase.',
-    'Check that the plate is there and readable. Use it to confirm the supply voltage and to size replacement parts.', [-0.8, 2.6, 1.5], [5.45, 1.0, -5.0]);
-
-  var pWire = pu('pu_wiring', '6', 'Motor rotation wiring',
-    'The motor power leads and conduit from the motor terminal box to the electrical enclosure. Swapping two leads reverses the motor direction.',
-    'The motor must turn the same way as the arrow on the pump or motor. If the press is weak or the pump is noisy at first start-up, check rotation. Look for chafed conduit and loose connectors.', [-0.4, 2.0, -1.2], [5.95, 1.9, -5.2]);
-
-  /* bell housing and coupling (manual ill. 7, items 6-9) */
-  var pBell = pu('pu_coupling', 'B', 'Bell housing and coupling',
-    'The cone-shaped adapter that bolts the pump to the motor. Inside it a flexible coupling (a rubber spider between two coupling halves) joins the motor shaft to the pump shaft.',
-    'Listen for rattling or whining at start-up. A worn spider makes the pump noisy and can let the coupling fail, so replace it at the first sign of wear. Keep the cover bolts tight.', [-0.2, 1.8, 0], [6.5, 1.3, -5.5]);
-
-  /* 11 main piston pump */
-  var pPump = pu('pu_pump', '11', 'Hydraulic pump (main piston pump)',
-    'The main piston pump bolted to the bell housing. It pushes oil from the tank to the main manifold and on to the cylinder. A small secondary pump is mounted on its back.',
-    'Look for leaks at the shaft and fittings, listen for whining or knocking, and check the mounting bolts.', [0.8, 1.2, 0], [6.95, 1.3, -5.5]);
-
-  var pPump2 = pu('pu_pump2', 'S', 'Secondary pump',
-    'The small pump on the back of the main pump. It supplies the secondary manifold, which runs the rear chute cylinder.',
-    'Look for leaks at the fittings and listen for noise. If the rear chute is slow or will not move, check this pump and its relief valve.', [1.6, 1.4, 0], [7.8, 1.2, -5.5]);
-
-  /* valve block B (rear chute side): 3 rear chute relief + 8 directional valve */
-  var pRelB = pu('pu_relief_chute', '3', 'Rear chute relief valve',
-    'A pressure-limiting valve on the rear-chute circuit. The manual says to adjust it so the pressure gauge always reads 800 psi.',
-    'Only adjust with the gauge fitted and with the right training. Set the gauge to 800 psi. Look for leaks around the lock nut and fittings.', [0, 1.6, 1.8], [6.0, 2.2, -2.75]);
-
-  var pDirB = pu('pu_dir_b', '8', 'Directional valve (chute)',
-    'The solenoid-operated valve that sends oil to open or close the rear chute door. It is the one with the red plate. The two end coils move the spool.',
-    'Check the coil connectors for moisture and damage, look for leaks at the base, and check the valve works when the chute is asked to move.', [0, 2.4, 1.2], [6.3, 2.5, -2.9]);
-
-  var pDirC = pu('pu_dir_conv', '8', 'Directional valve (conveyor)',
-    'The solenoid valve that runs the conveyor. It is the top one of the stack by the return filter. It has its own two hoses to the conveyor drive motor. Which way it shifts decides whether the belt runs forward or stops.',
-    'Check the coil connectors for moisture and damage, look for leaks at the base and at the two hose fittings, and check it shifts when the conveyor is started.', [-0.6, 2.4, 1.2], [5.4, 2.5, -2.9]);
-
-  /* valve block A (main cylinder side): 4 relief, 5 regen, 8 directional, gauge */
-  var pRelA = pu('pu_relief_main', '4', 'Main cylinder relief valve',
-    'The valve that caps the pressure sent to the main cylinder. The manual says to adjust it so the pressure gauge always reads 3000 psi.',
-    'Only adjust with the gauge fitted and with the right training. Set the gauge to 3000 psi while the press is stalled. Look for leaks at the lock nut and fittings.', [0.6, 1.6, 1.8], [7.55, 2.1, -2.65]);
-
-  var pRegen = pu('pu_regen', '5', 'Regen valve cartridge',
-    'A cartridge valve in the main-cylinder manifold. It lets oil from the rod side join the pump flow so the press moves faster on the way down.',
-    'Look for leaks around the cap. Service it only with the correct tools and parts, because a faulty regen valve makes the press slow or weak.', [0.6, 1.0, 1.8], [7.7, 1.75, -3.1]);
-
-  var pDirA = pu('pu_dir_a', '8', 'Directional valve (main)',
-    'The main solenoid valve that decides whether the cylinder moves the press down or up.',
-    'Check the coil connectors for moisture and damage, look for leaks at the base, and listen for it shifting when the press changes direction.', [0.6, 2.4, 1.2], [7.25, 2.5, -2.9]);
-
-  /* 9 descent breather */
-  var pBreath = pu('pu_breather', '9', 'Descent breather connection',
-    'The air breather on top of the tank. It lets air in and out as the oil level rises and falls, and filters it.',
-    'It must be fitted before the machine is run. Make sure it is not blocked, clean it, and replace it if it is over a year old or cannot be cleaned.', [1.2, 1.5, 0.8], [8.0, 2.05, -2.75]);
-
-  /* oil cooler (from your photos, not in the manual list) */
-  var pCool = pu('pu_cooler', 'C', 'Oil cooler and fan',
-    'The radiator-style oil cooler, seen in your photos. It sits on a bracket on top of the tank beside the electrical enclosure, with its fins facing the motor and its fan and fan motor on the baler side. The fan blows air through the fins to take heat out of the oil.',
-    'Keep the fins clear of dust and plastic, check the fan runs and the guard is fitted, and look for oil leaks at the hose connections.', [1.6, 1.4, 0], [7.0, 2.9, -4.1]);
-
-  /* electrical enclosure on posts (manual ill. 4, p.43 and photo p.32) */
-  var pElec = pu('pu_elec', '10', 'Electrical box (enclosure)',
-    'The grey control cabinet on two posts, on top of the tank at the motor fan end. It holds the PLC, power supply, motor starter, safety relays and the rest of the power unit electrics. The inside is drawn from your video. The main disconnect handle is on the door, and you have two versions of the box: one has the lamp, key switch, selector and emergency stop on the left side, and the other has them on the door. Use the Box buttons on the front button to switch between them. The inside is the same. The door opens with the Open enclosure door button. The Enclosure view button moves in close and opens it.',
-    'Keep the door closed and sealed, and keep the vents clear. Open it only with the power locked out. Look for water, dust, loose or burnt wiring.', [-0.4, 2.4, -1.5], [5.45, 4.2, -4.3]);
-  parts.pu_elec.group_ = 'elec'; parts.pu_elec.num = 'E10';
-  parts.pu_elec.pn = 'Electrical box T60XD-9136 · electrical panel (back plate) T60XD-9137';
-  parts.pu_elec.ref = 'Items 10 and 15 on manual page 43 (Illustration 4, serial T60XDRC-0342 and later).';
-
-  var encDoor = PU.doors[0];
-
-  /* the inside of the box is drawn in power-unit-detail.js from the owner's video. Parts the manual does not list get a letter */
-  function ev(id, letter, name, pn, desc, check, explode) { var g = eu(id, letter, name, pn, desc, check, explode, [5.4, 3.5, -4.3]); parts[id].ref = 'In your video of the electrical box. The manual does not list it.'; return g; }
-  eu('pu_e_rail', '95', 'DIN rails (3)', 'N60STD-9465 (8 in; the manual lists 2)',
-    'The slotted metal rails across the white back plate. Nearly everything in the box clips onto them. Your video shows three.',
-    'Check they are firmly screwed to the plate and not rusty or bent.', [-0.3, 0, 0], [5.45, 3.85, -4.4]);
-  eu('pu_e_plc', '5', 'PLC (programmable controller)', 'Allen-Bradley, read off the front in your video. The manual lists PLC H60-9119 and memory module H60-9120. Check the label on the side before ordering',
-    'The small computer that runs the baler. It reads the switches and photo eye, and turns the valves and the motor on and off. The small lights on the front show which inputs and outputs are on.',
-    'Look for steady status lights on the left. If the baler acts oddly, check which input lights are on first. With the power locked out, check the plugs underneath are seated. Do not change the program without a backup.', [-1.5, 0.3, 0.3], [5.15, 4.2, -4.3]);
-  eu('pu_e_disc', '100', 'Main disconnect, shaft and handle', 'Disconnect/shaft/handle N60STD-9470 \u00b7 shaft only N60STD-9466 \u00b7 handle only N60STD-9479',
-    'The main power switch. The block is at the top left of the back plate, a shaft reaches forward to the door, and the red handle on its yellow ring is on the front of the door. The heavy supply cables land on top of the block.',
-    'Use it to lock out the baler. The top of the block stays live even when it is off. Check the handle turns easily, can take a padlock, and that the shaft is not loose.', [-1.2, 0.4, -0.3], [6.3, 4.2, -4.3]);
-  eu('pu_e_term', '20', 'Terminal blocks', 'Double-stack blocks HBCB05-9188 (16) \u00b7 double 1-circuit H60XL-9189 (9) \u00b7 end cap HBCB05-9189 \u00b7 anchors N60STD-9202 (2) \u00b7 3-way jumper N60STD-9206 \u00b7 2-way jumper N60STD-9205',
-    'The long numbered strip near the bottom where the wires from the switches, valves and motor land. The yellow piece at the left joins neighbouring blocks.',
-    'With power locked out, check every screw is tight and no wire is loose, burnt or damp. Keep the wire numbers readable.', [-1.4, -0.3, 0], [5.3, 3.5, -4.3]);
-  eu('pu_e_fuse', '45', 'Circuit breaker and fuse blocks', 'Read the label before ordering. The manual lists fuse holders M72-9402 (208/230 V) or M72-9417 (460 V), and 2 A fuse M72-9403',
-    'The grey breaker with the blue switch, and two black blocks beside it marked 5A and 4A. They protect the control circuit. The two black blocks look like fuse holders.',
-    'If there is no control power, check the breaker is up and the fuses are good. Find out why one tripped or blew before you reset or replace it. Fit only the same size.', [-1.4, 0.4, 0], [6.05, 3.6, -4.3]);
-  eu('pu_e_trans', '55', 'Power supply, 24 volts (PWS)', 'Allen-Bradley 1606-XLS, DC 24 V 20 A, read off the front in your video. The manual lists a transformer here, M72-9407',
-    'Turns the mains into the 24 volts that the PLC, sensors and relays run on. The manual shows a transformer in its place.',
-    'The green DC OK light must be on. If it is out, check the breaker first. Keep the vents on top clear of dust and wires.', [-1.5, 0.5, 0.2], [6.0, 2.9, -4.3]);
-  eu('pu_e_starter', '125', 'Motor starter (contactor)', 'Marked CNC CJX2-D80 11 in your video. The manual lists V72HS-9603 (208/230 V) or V72HS-9601 (460 V)',
-    'The big switch that sends power to the motor when the PLC calls for it. It closes with a clunk when the motor starts.',
-    'With power locked out, look for burnt contacts, discoloured terminals and loose cables. Replace it if it chatters.', [-1.5, 0, -0.3], [4.95, 3.2, -4.3]);
-  eu('pu_e_overload', '130', 'Motor overload (reset)', 'Marked 80363 in your video. The manual lists V72HS-9604 (208/230 V) or V72HS-9602 (460 V)',
-    'Protects the motor. It hangs under the starter and trips if the motor draws too much current for too long. The red-orange button at its right end is the one pointed to in your video.',
-    'If it keeps tripping, find the cause (blocked baler, low voltage, bad bearing) rather than just resetting it. With power locked out, check the setting matches the motor nameplate.', [-1.5, -0.4, -0.3], [4.95, 2.65, -4.3]);
-  eu('pu_e_lug', '135', 'Ground lug', 'M60HP-9644 (the manual lists 2)',
-    'The copper lug on the left wall where the heavy ground cable is bolted to the box. It looks like one of the two lugs in the manual.',
-    'With power locked out, check it is tight, clean and not green or rusty. A loose ground is a shock hazard.', [-0.9, -0.5, -0.5], [5.4, 2.7, -4.3]);
-  ev('pu_e_relay', 'A', 'Small contactor (KM 194)', 'Marked Type CI 4-9 in your video',
-    'A small switch the controls use to turn another circuit on and off. It has a yellow tag, KM 194. The video does not show what it feeds.',
-    'With power locked out, look for burnt or loose terminals. Listen for a clean click when it pulls in.', [-1.3, 0.1, 0]);
-  ev('pu_e_safety', 'B', 'Safety relays (SR1 and SR2)', 'Read the label on the side before ordering',
-    'Two red relays that watch the safety circuit, such as the emergency stops and door switches. If one of those opens, they cut the power to the controls that move the machine. The video does not show which circuit each one watches.',
-    'All the lights on both should be on when the baler is ready. If one is dark, look for a pressed emergency stop or an open door before you blame the relay. Never bypass them.', [-1.5, 0.1, 0.1]);
-  ev('pu_e_outrel', 'C', 'Slim relays (row of 12)', 'Read the label on the side before ordering',
-    'A row of slim plug-in relays at the right end of the terminal strip, each with a small green light. They most likely pass the PLC outputs on to the valves.',
-    'The green light comes on when the relay is on. If a valve does not work but its PLC light is on, check this relay.', [-1.4, -0.3, 0.3]);
-  ev('pu_e_phase', 'D', 'Three phase voltage monitor', 'ICM Controls ICM450A, read off the front in your video',
-    'The blue unit on the right wall of the box. It watches the three supply phases and stops the motor if one is missing, too low, too high or in the wrong order.',
-    'The green LOAD ENERGIZED light should be on. If the red light by the FAULT button is on or flashing, press FAULT to read why. Do not turn up its limits to stop it tripping.', [-0.9, 0.3, 0.9]);
-  ev('pu_e_wires', 'E', 'Wiring', null,
-    'The heavy cables on the left bring in the supply and feed the motor. The small dark blue wires are the controls. The model shows the main runs only, and simplified, so do not use it to trace a wire.',
-    'With power locked out, look for melted, rubbed or loose wires, and keep the wire numbers on.', [-0.2, 0, 0]);
-
-  var eLed = eu('pu_e_led', '120', 'Power-on lamp (white LED)', 'White LED assembly HBCB05-9506 · legend plate N60STD-9491 (POWER ON)',
-    'The white lamp marked POWER ON. It is on the left side of one version of the box and on the door of the other. It lights when the control power is on.',
-    'If it is out, check the lamp and the fuses before assuming power is off. Treat the cabinet as live until it is locked out.', [-2.0, 0.4, -1.2], [4.55, 3.95, -4.3]);
-
-  var eKey = eu('pu_e_key', '60', '3-position key switch', 'TB04-9444 · legend plate N60STD-9497 (START-ON-OFF)',
-    'The keyed switch, on the left side of one version of the box and on the door of the other. The key turns the power unit between START, ON and OFF (the door version says RUN instead of ON) so only authorised people can run it.',
-    'Take the key out when the machine is locked out. Check the switch clicks into each position and the key is not worn or broken.', [-2.0, 0.2, -1.2], [4.55, 3.7, -4.3]);
-
-  var eSel = eu('pu_e_sel', '110', '2-position selector', 'TB04-9496 · legend plate TB04-9462 (OFF-ON)',
-    'A two-position selector switch. On the box with the buttons on the door it is marked CONV, OFF and ON, so it turns the conveyor on and off. On the box with side buttons it is only marked OFF and ON.',
-    'Check it turns firmly and stays where you put it, and the legend plate is readable.', [-2.0, 0, -1.2], [4.55, 3.45, -4.3]);
-
-  var eStop = eu('pu_e_stop', '65', 'Emergency stop button (red push button)', 'Red push button TB04-9452 · legend plate TB04-9459 (EMERG. STOP)',
-    'The big red mushroom button, on the left side of one version of the box and on the door of the other. Pressing it stops the baler right away.',
-    'Test it at the start of each shift: press it, the machine must stop. Check it latches and releases properly and the legend is readable.', [-2.0, -0.4, -1.2], [4.5, 3.2, -4.3]);
-
-  var eContact = eu('pu_e_contact', '70', 'Contact blocks and bases (70, 75, 80)', 'Contact base with 1 NO TB04-9455 (qty 2) · 1 NC contact block TB04-9456-F · contact base with 1 NC TB04-9456',
-    'The small switch blocks clipped on the back of the key switch, selector and emergency stop. They sit just behind the buttons, on the side wall or on the door. They make or break the circuit when the front switch is turned or pressed. NO means normally open, NC means normally closed.',
-    'With power locked out, check they are clipped firmly to the switch and the wires are tight. A stop button that does not break its NC contact is a safety fault.', [-1.6, 0, -1.2], [4.85, 3.45, -4.3]);
-  function eph(id, letter, name, pn, desc, check, explode) { ev(id, letter, name, pn, desc, check, explode); parts[id].ref = 'In your photos of the electrical box. The manual does not list it.'; }
-  eph('pu_e_reset', 'F', 'Reset button (blue)', null,
-    'The blue button marked RESET. Only the box with the buttons on the door has it. It most likely resets the safety relays after an emergency stop, but the photo does not show what it is wired to.',
-    'Make sure everyone is clear before you press it. It should spring back. If the baler will not restart after an emergency stop, release the red button, press this once and check the lights on the safety relays.', [-1.6, -0.3, 0]);
-  eph('pu_e_tog', 'G', 'Unmarked switches', null,
-    'A small toggle switch with no label, seen on both versions of the box. The box with side buttons also has a black selector with no label, just under the emergency stop. The photos do not show what they do.',
-    'Find out what each one does and put a label on it, so nobody has to guess.', [-1.6, -0.5, -1.0]);
-
-  var eHour = eu('pu_e_hour', '117', 'Hour meter', 'SSHB-9503',
-    'A small round meter. On the box with side buttons it is low on the side nearest the baler. On the other version it is in the middle of the door. It counts the hours the machine has run. Use it to schedule servicing.',
-    'Read it and log it when you do your PMs, so servicing is by hours run rather than guesswork.', [0, 2.8, -1.2], [5.45, 4.25, -4.3]);
-
-  /* return filter (tank assembly, manual ill. 10) */
-  var pRet = pu('pu_return', 'R', 'Return filter',
-    'The canister on top of the tank that cleans the oil as it flows back to the tank from the valves. It has a replaceable cartridge under the round cover.',
-    'Change the cartridge on the schedule or when the filter gauge or indicator says it is clogged. Look for oil weeping around the cover and bolts.', [-1.0, 2.0, 1.0], [5.2, 2.75, -2.85]);
-
-  /* pressure gauges (control valves, manual ill. 9) */
-  var pGauge = pu('pu_gauges', 'G', 'Pressure gauges (2)',
-    'One gauge on each valve block. They show the pressure the relief valves are set to: 800 psi on the rear chute side and 3000 psi on the main cylinder side.',
-    'Read them while the press works. A gauge that is cracked, stuck or reads zero when it should not needs replacing, because the relief valves are set against it.', [0, 1.0, 2.2], [6.7, 2.45, -2.55]);
-
-  /* 7 hoses on the power unit */
-  var pHose = pu('pu_hoses', '7', 'Hydraulic hoses (on the unit)',
-    'The braided hoses that link the pump, the valve blocks and the tank. The long hoses to the cylinder are listed separately as Hydraulic hoses.',
-    'Inspect for leaks, chafing, bulges and damage (the manual says to inspect for leaks and damage). Replace any hose that is cracked or weeping.', [0, 3.0, 0.8], [6.55, 2.55, -3.1]);
-
-  /* hoses */
-  var hoses = addPart('hoses', 'Hydraulic hoses',
-    'Two big hoses carry oil between the power unit\u2019s main manifold and the main cylinder: EXTEND (manifold port A) and RETRACT (port B), with 1-1/4 in and 1 in hoses on the cylinder fittings.',
-    'Look for chafing, bulges, leaks and loose fittings. Check the EXTEND and RETRACT labels are still readable, so the hoses are never swapped.', [2.2, 2.2, 0]);
-  [[0.1, 8.3, 6.37], [-0.1, 13.5, 6.67]].forEach(function (cfg) {
-    var z = cfg[0], yTop = cfg[1], ex = cfg[2];
-    var curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.78, yTop, z),
-      new THREE.Vector3(0.92, yTop + 0.5, -0.3),
-      new THREE.Vector3(0.95, yTop + 0.75, -0.95),
-      new THREE.Vector3(2.0, yTop + 0.8, -1.1),
-      new THREE.Vector3(3.2, yTop + 0.55, -1.9),
-      new THREE.Vector3(3.75, yTop - 2.2, -2.5),
-      new THREE.Vector3(3.95, 5.0, -2.0),
-      new THREE.Vector3(4.25, 3.4, -1.6),
-      new THREE.Vector3(5.0, 1.5, -1.5),
-      new THREE.Vector3(ex - 0.35, 1.25, -1.6),
-      new THREE.Vector3(ex, 1.85, -1.9),
-      new THREE.Vector3(ex, 2.24, -2.2),
-      new THREE.Vector3(ex, 2.24, -2.48)
-    ]);
-    var tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 60, 0.09, 8, false), M(0x111214, { roughness: 0.8, metalness: 0.1 }));
-    tube.castShadow = true;
-    tube.userData.curve = curve;
-    hoses.add(tube);
-    cyl(hoses, 0.115, 0.115, 0.2, M(0x8f979e, { metalness: 0.6 }), ex, 2.24, -2.36, Math.PI / 2, 0);     /* steel hose end at the manifold */
-  });
-
-  /* control box on the side */
-  var ctrl = addPart('controls', 'Control box (CP2)',
-    'The operator panel on the side near the front (the manual calls it the baler control panel or remote box). On its front face: a white power-on lamp, a red bale-full lamp, a green cycling lamp and the red emergency stop. On its side face: the FOR-OFF-REV selector and the EJECT-AUTO-HAND selector.',
-    'Test the emergency stop. Check the lamps light, the selectors click into each position, and the wiring and conduit are undamaged. A red bale-full lamp means tie off and eject the bale.', [3.2, 0, 3.0]);
-  box(ctrl, 0.42, 1.25, 0.8, M(0xb4bcc2), 3.78, 4.6, 0.55);
-  box(ctrl, 0.03, 1.17, 0.72, M(0xc3cad0), 4.0, 4.6, 0.55);                      /* lid */
-  [4.12, 5.08].forEach(function (y) { box(ctrl, 0.05, 0.14, 0.06, M(0x8f979e), 3.98, y, 0.13); box(ctrl, 0.3, 0.08, 0.1, M(0x8f979e), 3.62, y - 0.02, 0.2); });   /* lid catches and mounting feet */
-  [[5.03, 0xf4f4f0], [4.8, 0xc62828], [4.57, 0x2e9b4f]].forEach(function (q) {
-    cyl(ctrl, 0.1, 0.1, 0.03, M(0x8f979e), 3.78, q[0], 0.965, Math.PI / 2, 0); cyl(ctrl, 0.07, 0.075, 0.1, M(q[1], { roughness: 0.4 }), 3.78, q[0], 1.01, Math.PI / 2, 0);
-  });
-  cyl(ctrl, 0.15, 0.15, 0.04, M(0xf0b800), 3.78, 4.2, 0.97, Math.PI / 2, 0); cyl(ctrl, 0.12, 0.13, 0.16, M(0xc62828), 3.78, 4.2, 1.06, Math.PI / 2, 0);
-  [4.95, 4.5].forEach(function (y) {
-    cyl(ctrl, 0.11, 0.11, 0.05, M(0x15171a), 4.03, y, 0.6, 0, Math.PI / 2);
-    box(ctrl, 0.1, 0.17, 0.05, M(0x15171a), 4.09, y, 0.6); box(ctrl, 0.012, 0.08, 0.02, M(0xf4f4f0), 4.145, y + 0.04, 0.6);
-  });
-  label(ctrl, 0.2, 0.18, lbVolt, 4.017, 4.14, 0.36, '+x');
-
-  /* three limit switches on the side */
-  var sw = addPart('switches', 'Limit switches',
-    'Three switches at the right-hand rear guide channel tell the controller where the press is: the ram upper limit (LS1) at the top, the bale full limit (LS2) and the ram lower limit (LS3) near the bottom (manual pages 30, 31 and 59, and your photos). All three are round sensors with an orange plug, on a black plate. The upper one sits just above the rear guard. The other two are behind the guard, and their heights here are approximate. They sense the press without touching it. In the model, the ring on a sensor lights up when the press is there.',
-    'Check that the two bolts and the big nut on each sensor are tight, the end is clean, the orange plug is pushed fully home, and the cable is not damaged. Look for plastic packed in around the two behind the guard.', [0, 0, 0]);
-  var swDots = [];
-  var SW_Y = [RAM_TOP, RAM_TOP - RAM_TRAVEL / 2, RAM_TOP - RAM_TRAVEL];
-  /* all three are the orange-plug sensor (told by the user). LS1 is in the photos; LS2 and LS3 sit behind the guard, so their place is approximate */
-  SW_Y.forEach(function (y, i) {
-    if (!i) { swDots.push(BalerSections.upperSensor(sw, M, 3.235, 6.5, -1.55, 'ls1')); return; }
-    var yy = y + 0.15;
-    var g = new THREE.Group(); g.position.set(2.62, yy, -1.79); g.rotation.x = Math.PI / 2; sw.add(g);      /* stood upright, plug down, to fit the pocket behind the guard */
-    swDots.push(BalerSections.upperSensor(g, M, 0, 0, 0, 'ls' + (i + 1)));
-    var cx = 2.92 + i * 0.05;
-    hose(sw, [[2.97, yy - 0.12, -1.79], [2.96, yy - 0.21, -1.76], [cx, yy - 0.2, -1.63], [cx, yy + 0.2, -1.59], [cx, 5.8, -1.59], [3.12, 6.1, -1.45], [3.35, 6.28, -1.14 + i * 0.05], [3.36, 7.1, -1.14 + i * 0.05], [3.42, 7.62, -0.9]], 0.017, 0x15171a).userData.tag = 'cable';
-  });
-
-  /* warning light and labels, top back of the side */
-  var warn = addPart('warning', 'Stack light',
-    'The red and green light on a small box on the right side, towards the top back of the baler.',
-    'Check that both lights work and the lens is clean.', [3.0, 2.0, -1.5]);
-  box(warn, 0.2, 0.3, 0.2, M(0x8a949c), 3.53, 6.75, -1.05);
-  cyl(warn, 0.09, 0.09, 0.05, M(0x15171a), 3.53, 6.93, -1.05);
-  cyl(warn, 0.1, 0.1, 0.2, M(0x2e9b4f), 3.53, 7.05, -1.05);
-  cyl(warn, 0.1, 0.1, 0.2, M(0xc62828), 3.53, 7.26, -1.05);
-  cyl(warn, 0.09, 0.1, 0.05, M(0x15171a), 3.53, 7.385, -1.05);
-
-  /* ---- additions from the manual drawings (pp.29-32 and 38-53) ---- */
-
-  /* chamber floor slats (manual p.29) */
-  for (var sl = 0; sl < 11; sl++) { box(ch, 0.32, 0.06, 2.9, M(PAINT_DK), -2.5 + sl * 0.5, 0.38, 0); }
-
-  /* ---- hydraulic bale ejector (manual illustrations 12, 13 and 14, pp.51-53) ---- */
-  var EJ_Y = 0.42, EJ_Z = 1.3, EJ_PL = 2.6, EJ_CZ = -1.78, EJ_AL = 1.9, EJ_BODY_TOP = 2.07, EJ_MAX = 0.45;
-  var ILL12 = 'Illustration 12 (ejector plate), manual page 51.';
-  var ILL13 = 'Illustration 13 (hydraulic eject), manual page 52.';
-  var ILL14 = 'Illustration 14 (hydraulic eject valve and hoses), manual page 53.';
-  function hx(id, label, name, pn, ill, desc, check, explode, anchor) {
-    var g = addPart(id, name, desc, check, explode);
-    parts[id].group_ = 'eject'; parts[id].num = label; parts[id].pn = pn; parts[id].ref = ill;
-    parts[id].anchor = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
-    return g;
-  }
-
-  /* ejector plate, link arms and cross pin (ill. 12) */
-  var ejPlate = hx('ej_plate', 'P', 'Ejector plate, link arms and pin',
-    'Ejector base T60XD-6002-AR (serial T60XDRC-0346 and later; earlier machines T60XD-6002) · rear base pin T60XD-6017 · link arm T60XD-6020 (qty 2) · bolt kit: 5/8 in nylock nut 9170 (qty 2), 5/8 x 3 in hex bolt 9208 (qty 2), spring pin 3/8 x 2 slot G-2020 (qty 2)',
-    ILL12,
-    'The flat steel plate in the middle of the chamber floor. When the ejector cylinder at the back extends, two link arms lift the back of the plate, so the plate tilts toward the bale door and the bale slides out at an angle. The two link arms reach out through gaps in the slatted back wall, and the cross pin ties their tops to the end of the cylinder rod.',
-    'Look for a bent or cracked plate, worn pin holes and bolts, missing spring pins, and bottles or strapping jammed under or beside the plate. Check the arms are straight.',
-    [0, 0.4, 3.0], [1.2, 0.75, 0.6]);
-  var ejPivot = new THREE.Group();
-  ejPivot.position.set(0, EJ_Y, EJ_Z);
-  ejPlate.add(ejPivot);
-  box(ejPivot, 2.4, 0.12, EJ_PL, M(BLACK), 0, 0.06, -EJ_PL / 2);
-  [-1, 1].forEach(function (sd) {
-    box(ejPivot, 0.1, 0.22, EJ_PL, M(BLACK), sd * 1.15, 0.12, -EJ_PL / 2);
-    box(ejPivot, 0.14, 0.32, 0.26, M(BLACK), sd * 0.6, 0.2, -2.45);
-  });
-  box(ejPivot, 2.3, 0.1, 0.12, M(0x3a3f45), 0, 0.17, -0.06);
-  var ejArms = [-1, 1].map(function (sd) {
-    return box(ejPlate, 0.14, EJ_AL, 0.3, M(BLACK), sd * 0.6, 1.5, -1.5);
-  });
-  var ejCrossPin = cyl(ejPlate, 0.06, 0.06, 2.3, M(0x8f979e, { metalness: 0.8 }), 0, 2.4, EJ_CZ, 0, Math.PI / 2);
-
-  /* hydraulic ejector cylinder, clamp, pins and adaptors (ill. 13) */
-  var ejCyl = hx('ej_cyl', 'H5', 'Ejector cylinder',
-    'Ejector cylinder assembly P6FL-8104 · cylinder pin T60XD-8002 (qty 2) · cylinder clamp T60XD-8001 · 1/4MJ-1/4MP adaptor T60XD-8090 (qty 2)',
-    ILL13,
-    'The upright hydraulic cylinder on the outside of the back wall, seen in your ejector photo. It has two small hoses, one at each end, that go to the eject valve on the power unit. It is pinned at the bottom, and its rod end connects to the link arms that lift the ejector plate.',
-    'Look for oil at the rod seal, ports and hose ends, scoring on the rod, and worn pins and clamp. If the plate is slow to rise, check the relief valve setting and the hoses first.',
-    [0, 0, -3.5], [0.3, 1.6, EJ_CZ + 0.2]);
-  cyl(ejCyl, 0.2, 0.2, EJ_BODY_TOP - 0.55, M(BLACK), 0, (EJ_BODY_TOP + 0.55) / 2, EJ_CZ);
-  cyl(ejCyl, 0.23, 0.23, 0.1, M(0x2c3035), 0, EJ_BODY_TOP - 0.05, EJ_CZ);
-  box(ejCyl, 0.6, 0.3, 0.6, M(PAINT_DK), 0, 0.5, EJ_CZ);
-  box(ejCyl, 0.5, 0.14, 0.45, M(PAINT_DK), 0, 0.64, EJ_CZ);
-  cyl(ejCyl, 0.06, 0.06, 0.6, M(0x8f979e, { metalness: 0.8 }), 0, 0.58, EJ_CZ, 0, Math.PI / 2);
-  cyl(ejCyl, 0.235, 0.235, 0.14, M(0x3a3f45), 0, 1.25, EJ_CZ);
-  box(ejCyl, 0.3, 0.1, 0.1, M(0x3a3f45), 0.0, 1.25, EJ_CZ - 0.27);
-  [0.75, 1.9].forEach(function (y) { cyl(ejCyl, 0.045, 0.045, 0.16, M(SIL), 0.28, y, EJ_CZ, 0, Math.PI / 2); });
-  var ejRod = cyl(ejCyl, 0.1, 0.1, 1, M(CHROME, { metalness: 0.8, roughness: 0.25 }), 0, 2.2, EJ_CZ);
-  var ejClevis = box(ejCyl, 0.3, 0.26, 0.24, M(0x3a3f45), 0, 2.4, EJ_CZ);
-
-  /* guard and wear pads (ill. 13 items 1, 2) */
-  var ejGuard = hx('ej_guard', 'H1', 'Ejector guard and wear pads',
-    'Hydraulic eject guard T60XD-1240 · wear pad T60XD-1242 (qty 2) · 5/16 x 3/4 flat head socket screw M-7083 (qty 3)',
-    ILL13,
-    'A tall steel channel that covers the ejector cylinder and keeps bottles and strapping off it. The two flat wear pads on the back wall protect the wall where the plate and arms slide.',
-    'Check the guard is bolted on and not crushed, that nothing is wedged between it and the cylinder, and that the wear pads are not worn through.',
-    [0, 1.4, -3.0], [0, 3.6, EJ_CZ - 0.3]);
-  box(ejGuard, 0.7, 3.5, 0.05, panelMat(BLACK), 0, 2.17, EJ_CZ - 0.3);
-  [-1, 1].forEach(function (sd) {
-    box(ejGuard, 0.3, 2.4, 0.06, M(BLACK), sd * 0.9, 1.9, -1.31);
-  });
-
-  /* ejector limit switch (ill. 13 items 8, 9) */
-  var ejSw = hx('ej_switch', 'H8', 'Ejector limit switch',
-    'Limit switch M72-9664 · lever arm M72-9667',
-    ILL13 + ' The schematic (page 58) shows a limit switch LS8, "Hyd Eject Home", feeding PLC input I:0/18. This is probably it, but the manual does not say so directly.',
-    'A roller-lever limit switch beside the ejector cylinder, as in your photo. It most likely tells the controller the ejector is back in its home position.',
-    'Check it is mounted firmly, the lever moves freely and is not bent, the cable is undamaged, and the plate triggers it when it comes fully down.',
-    [-1.8, 0.4, -3.0], [-0.38, 1.85, EJ_CZ]);
-  box(ejSw, 0.22, 0.5, 0.2, M(0x2a2e33), -0.38, 1.35, EJ_CZ - 0.05);
-  box(ejSw, 0.16, 0.12, 0.14, M(0xc9d0d5), -0.38, 1.62, EJ_CZ - 0.05);
-  var lev = box(ejSw, 0.05, 0.45, 0.04, M(0xc9d0d5), -0.3, 1.8, EJ_CZ + 0.08);
-  lev.rotation.z = -0.9;
-
-  /* eject valve block on the power unit (ill. 14) */
-  var VX = 7.8, VY = 1.87, VZ = -4.45;
-  var ejValve = hx('ej_valve', 'V1', 'Eject directional valve and manifold',
-    'Directional valve H60-8605 · 10-24 x 1/4 socket head screw 9298 (qty 4)',
-    ILL14 + ' The schematic (page 58) shows its two coils as SV7 (eject forward) and SV8 (eject reverse).',
-    'The solenoid valve on a small manifold block that sends oil to one end of the ejector cylinder or the other. It stands upright on the side of the tank above the pump, with its own gauge.',
-    'Check the coil plugs for moisture and damage, look for leaks at the base and ports, and listen for the valve shifting when the eject is run.',
-    [0, 1.6, 1.0], [VX, 2.5, VZ]);
-
-  var ejRelief = hx('ej_relief', 'V5', 'Eject relief valve',
-    'Eject relief valve T60XD-8328',
-    ILL14,
-    'A cartridge relief valve screwed into the side of the eject manifold. It limits the pressure the ejector circuit can reach.',
-    'Look for leaks around the lock nut and fittings. Only adjust it with a gauge fitted and with the right training. The manual does not give a setting for this valve in the pages I read.',
-    [1.2, 1.3, 1.0], [VX + 0.55, 2.05, VZ]);
-
-  var ejGauge = hx('ej_gauge', 'V6', 'Eject pressure gauge',
-    'Pressure gauge T60XD-8337',
-    ILL14,
-    'A round gauge on the eject manifold that shows the pressure in the ejector circuit.',
-    'Check the glass is clear, the needle returns to zero, and the fitting is not leaking. Replace it if it is stuck or cracked.',
-    [0, 1.5, 2.2], [VX - 0.2, 2.2, VZ + 0.45]);
-
-  /* hoses and clamps (ill. 14 items 2, 3, 7) */
-  var ejHoses = hx('ej_hoses', 'V2', 'Eject hoses, fittings and clamps',
-    '1/4 in hydraulic hose T60XD-8106 (qty 2) · 1/4MJ-1/2MB straight fitting T60XD-8206 (qty 2) · hose clamp M72-8482 (qty 4)',
-    ILL14 + ' The routing is my own guess: the manual only says the hoses go to the power unit manifold.',
-    'Two small hoses join the eject valve on the power unit to the ports at each end of the ejector cylinder. They run along the floor behind the baler.',
-    'Look for chafing, kinks and crushed spots where they cross the floor and go through the wall, leaks at the fittings, and loose clamps. Swapped hoses make the plate go the wrong way.',
-    [0, -0.4, -1.5], [3.5, 0.75, -5.0]);
-  hose(ejHoses, [[0.3, 0.75, EJ_CZ], [0.36, 0.55, EJ_CZ - 0.15], [0.5, 0.5, -2.5], [1.5, 0.5, -4.7], [3.5, 0.5, -4.75], [4.0, 0.88, -4.68], [4.6, 1.0, -4.65], [6.4, 1.0, -4.65], [7.3, 1.15, -4.66], [7.7, 1.36, -4.68]], 0.045);
-  hose(ejHoses, [[0.3, 1.9, EJ_CZ], [0.42, 1.3, EJ_CZ - 0.1], [0.45, 0.7, EJ_CZ - 0.25], [0.62, 0.52, -2.6], [1.6, 0.52, -4.6], [3.5, 0.58, -4.68], [4.0, 0.98, -4.66], [4.6, 1.1, -4.65], [6.4, 1.1, -4.65], [7.25, 1.27, -4.66], [7.7, 1.5, -4.68]], 0.045);
-  [[0.9, 0.5, -3.0], [3.2, 0.52, -4.72], [5.6, 1.05, -4.65], [0.4, 1.1, EJ_CZ - 0.12]].forEach(function (c) { box(ejHoses, 0.14, 0.14, 0.3, M(0x6f7a84), c[0], c[1], c[2]); });
-
-  placeUnit();
-
-  /* compressed bale of plastic bottles: chamber-wide, as tall as the bale door */
-  var BALE_W = 5.0, BALE_H = 4.0, BALE_D = 2.5;   /* Harmony: 60 x 30 x up to 48 in */
-  function baleTexture() {
-    var cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512;
-    var g = cv.getContext('2d'), seed = 99;
-    function rn() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
-    g.fillStyle = '#2b2f33'; g.fillRect(0, 0, 1024, 512);
-    var cols = ['#9ec9e8', '#6cb36a', '#e8eef2', '#b9d9ee', '#4f9a5c', '#d5dde2', '#7fb4d6'];
-    for (var y = -6; y < 520; y += 9) {
-      var x = -rn() * 60;
-      while (x < 1030) {
-        var w = 40 + rn() * 90, h = 7 + rn() * 7, c = cols[(rn() * cols.length) | 0];
-        g.fillStyle = c; g.beginPath(); g.rect(x, y + rn() * 3, w, h); g.fill();
-        g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(x + 2, y + 1, w - 6, 2);
-        g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x, y + h - 1, w, 2);
-        if (rn() < 0.25) { g.fillStyle = '#e4572e'; g.fillRect(x + w * 0.4, y + 1, 9, h - 2); }   /* a few caps and labels */
-        x += w + 1 + rn() * 3;
-      }
-    }
-    var t = new THREE.CanvasTexture(cv); t.anisotropy = 4; return t;
-  }
-  var baleTex = baleTexture();
-  function makeBale(parent, yOff) {
-    var m = new THREE.Mesh(new THREE.BoxGeometry(BALE_W, BALE_H - 0.28, BALE_D), new THREE.MeshStandardMaterial({ map: baleTex, roughness: 0.85, metalness: 0 }));
-    m.position.y = yOff; m.castShadow = true; m.receiveShadow = true; parent.add(m);
-    var cb = M(0xb48a52, { roughness: 0.95, metalness: 0 });   /* cardboard sheets top and bottom hold the bale together; the wires run over them */
-    box(parent, BALE_W, 0.14, BALE_D, cb, 0, yOff + BALE_H / 2 - 0.07, 0);
-    box(parent, BALE_W, 0.14, BALE_D, cb, 0, yOff - BALE_H / 2 + 0.07, 0);
-    var wm = M(0x1d1f22, { metalness: 0.6, roughness: 0.4 });
-    [-2.4, -1.2, 0, 1.2, 2.4].forEach(function (x) {   /* five wire loops, lined up with the tie slots in the bale door */
-      box(parent, 0.05, BALE_H + 0.04, 0.04, wm, x, yOff, BALE_D / 2 + 0.02);
-      box(parent, 0.05, BALE_H + 0.04, 0.04, wm, x, yOff, -BALE_D / 2 - 0.02);
-      box(parent, 0.05, 0.04, BALE_D + 0.04, wm, x, yOff + BALE_H / 2 + 0.02, 0);
-      box(parent, 0.05, 0.04, BALE_D + 0.04, wm, x, yOff - BALE_H / 2 - 0.02, 0);
-    });
-    return m;
-  }
-
-  /* a bale for the eject demonstration (not a part) */
-  var ejBale = new THREE.Group();
-  ejBale.visible = false;
-  ejPivot.add(ejBale);
-  makeBale(ejBale, BALE_H / 2 - 0.8);      /* same bottom edge as before, now full size */
-  var ejBaleStart = new THREE.Vector3(), ejBaleQ = new THREE.Quaternion();
-
-  /* bale door latch and turnbuckle (manual ill. 1, items 30-40, p.30) */
-  var latch = addPart('latch', 'Bale door latch and turnbuckle',
-    'Two thick steel hooks and a fixed middle hook on the right edge of the bale door hold it shut by three round pins on the door. An upright link bar joins the two hooks, and a ratchet turnbuckle with a long handle pulls them tight. A small rubber hood latch on the door stops it swinging while it is being latched.',
-    'Check the hooks, pins and link bar for wear, bends and cracks. Grease the turnbuckle threads and hinge grease points on schedule (manual p.26), and check the door closes tight. Open the turnbuckle slowly, because the bale pushes on the door.', [3.4, 0, 2.5]);
-  var latchG = BalerSections.latch(M);                       /* drawn from the photos of the door locks, see baler-sections.js */
-  Object.keys(latchG).forEach(function (k) { latch.add(latchG[k]); });
-  BalerSections.doorPins(bale.pivot, M, 3.0, -2.45, -1.58);   /* the round pins on the door that the hooks grab */
-
-  /* door safety switches LS2 and LS10 */
-  var safety = addPart('safety', 'Door safety switches (SFS1, SFS2)',
-    'Two magnetic safety switches. SFS2 watches the load (feed) door and SFS1 watches the chamber (bale) door, as listed on manual page 59. The press will not run if the matching door is open.',
-    'Check each switch and its magnet are still lined up, the wiring is undamaged, and the press stops when each door is opened. Never bypass or tape over them.', [3.8, 0, 2.5]);
-  [[3.32, 7.55], [3.42, 3.3]].forEach(function (c) {
-    box(safety, 0.05, 0.46, 0.34, M(0x1a1c1f), c[0] - 0.04, c[1] - 0.08, 1.68); [-0.22, 0.06].forEach(function (d) { cyl(safety, 0.035, 0.035, 0.06, M(0x9aa2a8, { metalness: 0.6 }), c[0] + 0.01, c[1] + d, 1.62, 0, Math.PI / 2); });   /* black bracket with two bolts (photo) */
-    box(safety, 0.12, 0.3, 0.14, M(0xc62828), c[0], c[1], 1.84);
-    box(safety, 0.12, 0.22, 0.14, M(0x6f7a84), c[0] - 0.02, c[1] - 0.3, 1.84);
-  });
-
-  /* rear chute cylinder + switches (manual p.31, ill. 9 and 6) */
-  var chuteCyl = addPart('chutecyl', 'Rear chute cylinder and hoses',
-    'The small hydraulic cylinder that opens and closes the chute door. It lies along the inside of the chute box wall, pinned at the back, and its rod end is pinned to a lug on the door. As the rod pulls in, the door drops open toward the back. Two hoses go down out of the bottom of the chute box, run underneath it, and go to the secondary manifold on the power unit: EXTEND to the A port and RETRACT to the B port. (Position taken from your photos and manual p.31.)',
-    'Look for leaks at the cylinder, pins and cotter keys, check the hoses are not chafed or snagged under the chute box, and watch that the door opens and closes smoothly and fully.', [0, 2.4, -3.0]);
-  var chA = new THREE.Vector3(2.2, 5.6, -3.4), chB = new THREE.Vector3(), chDir = new THREE.Vector3(), chUp = new THREE.Vector3(0, 1, 0);
-  var chBody = cyl(chuteCyl, 0.14, 0.14, 0.7, M(BLACK), 0, 0, 0);
-  var chRod = cyl(chuteCyl, 0.05, 0.05, 1, M(CHROME, { metalness: 0.8, roughness: 0.25 }), 0, 0, 0);
-  box(chuteCyl, 0.2, 0.3, 0.3, M(PAINT_DK), chA.x, chA.y, chA.z - 0.08);
-  cyl(chuteCyl, 0.04, 0.04, 0.4, M(0x8f979e, { metalness: 0.7 }), chA.x, chA.y, chA.z - 0.08, 0, 0);
-  cyl(chuteCyl, 0.13, 0.13, 0.08, M(0x2a2e33), 2.27, 4.66, -3.2, 0.25, 0);      /* where they leave through the bottom */
-  hose(chuteCyl, [[2.3, 5.7, -3.45], [2.33, 5.2, -3.32], [2.32, 4.66, -3.22], [2.32, 4.15, -3.12], [2.75, 3.75, -2.95], [3.6, 3.1, -2.45], [4.7, 2.0, -1.4], [6.6, 1.3, -1.4], [7.25, 1.75, -1.95], [7.4, 2.12, -2.6], [7.5, 2.14, -3.1], [7.82, 2.22, -3.5]], 0.05);
-  hose(chuteCyl, [[2.15, 5.45, -3.3], [2.2, 5.1, -3.26], [2.22, 4.66, -3.18], [2.22, 4.1, -3.06], [2.7, 3.62, -2.87], [3.65, 2.95, -2.35], [4.8, 1.85, -1.4], [6.7, 1.15, -1.4], [7.38, 1.65, -1.95], [7.52, 2.0, -2.5], [7.62, 2.02, -3.0], [7.82, 2.09, -3.5]], 0.05);
-
-  var chuteSw = addPart('chutesw', 'Rear chute sensors (LS4 closed, LS5 open)',
-    'Two small magnetic sensors on the right side of the chute box, just behind the rear guard. Each one screws into a black plate held between two yellow bars. The upper plate is turned like a diamond. The upper sensor (LS4) tells the controller the chute door is closed and the lower one (LS5) that it is open. They feel a magnet on the door through the plate. In the model, the ring on a sensor turns green when the door is at that position.',
-    'Check the clip bolts and the big nut on each sensor are tight, the orange plugs are pushed fully home, the cables are not rubbing on the guard, and that the baler will not cycle unless LS4 shows the door closed. The manual lists LS4 as "Chute Door Closed" and LS5 as "Chute Open" (page 59).', [3.2, 1.5, -2.5]);
-  var chLeds = [];
-  [['ls4', 5.5, -2.55, Math.PI / 4], ['ls5', 4.72, -3.15, 0]].forEach(function (c) {
-    chLeds.push(BalerSections.chuteSensor(chuteSw, M, 2.56, c[1], c[2], c[3], c[0]));
-  });
-  /* their cables: down out of the orange plug, then up the corner behind the guard and over to the splice box */
-  [[5.5, -2.55, 0], [4.72, -3.15, 0.05]].forEach(function (c, i) {
-    var p = [[2.91, c[0] - 0.12, c[1] + 0.01], [2.88, c[0] - 0.2, c[1] + 0.06], [2.76, c[0] - 0.17, c[1] + 0.16]];
-    if (i) p.push([2.71, c[0] - 0.08, -2.7], [2.7, c[0] + 0.15, -2.4]);
-    hose(chuteSw, p.concat([[2.7, c[0] + 0.4, -2.27 - c[2]], [2.68, 6.3, -2.27 - c[2]], [2.72, 7.3, -2.29 - c[2]], [2.9, 7.7, -2.0], [3.3, 7.85, -1.0]]), 0.017, 0x15171a).userData.tag = 'cable';
-  });
-
-  /* upper limit switch cable: a short loop, then up to the splice box */
-  hose(sw, [[3.585, 6.5, -1.43], [3.57, 6.42, -1.36], [3.48, 6.3, -1.3], [3.38, 6.42, -1.22], [3.36, 7.1, -1.22], [3.4, 7.45, -1.1], [3.42, 7.62, -0.9]], 0.017, 0x15171a).userData.tag = 'cable';
-
-  /* photo eye ER2 */
-  var EYE_Y = 4.65, EYE_Z = -0.8;                          /* just above the yellow band, in the groove by the rear guard (photos) */
-  var eye = addPart('photoeye', 'Chamber photo eye (ER2)',
-    'An electric eye low on the right side, just above the yellow band. It shines a beam through a hole in the wall to a reflector on the opposite wall. When bottles block the beam, the controller knows the chamber is full.',
-    'Keep the lens and reflector clean. Check both are lined up and firmly mounted, and the yellow cable and its plug are undamaged.', [3.8, 0, 0]);
-  var eyeLamps = BalerSections.photoEye(eye, M, 3.07, EYE_Y + 0.06, EYE_Z);
-  hose(eye, [[3.26, 5.2, EYE_Z], [3.27, 5.5, EYE_Z + 0.02], [3.22, 6.3, EYE_Z], [3.26, 7.2, EYE_Z], [3.4, 7.62, EYE_Z]], 0.035, 0xe3bb2a);
-  cyl(eye, 0.085, 0.085, 0.012, M(0x0b0c0d), 2.924, EYE_Y, EYE_Z, 0, Math.PI / 2);      /* the hole, seen from inside */
-  (function () {                                                                      /* reflector: a disc of small six-sided cells in a dark rim */
-    function t(m) { m.userData.tag = 'refl'; return m; }
-    t(cyl(eye, 0.23, 0.23, 0.03, M(0x3a3f45), -2.912, EYE_Y, EYE_Z, 0, Math.PI / 2));
-    var c = document.createElement('canvas'); c.width = c.height = 256; var g = c.getContext('2d');
-    g.fillStyle = '#dfe4e8'; g.fillRect(0, 0, 256, 256); g.strokeStyle = '#a3adb5'; g.lineWidth = 2;
-    for (var row = 0; row < 14; row++) for (var col = 0; col < 13; col++) {
-      var hx = col * 22 + (row % 2) * 11, hy = row * 19; g.beginPath();
-      for (var k = 0; k < 6; k++) { var an = Math.PI / 6 + k * Math.PI / 3; g.lineTo(hx + Math.cos(an) * 12.7, hy + Math.sin(an) * 12.7); }
-      g.closePath(); g.stroke();
-    }
-    var tx = new THREE.CanvasTexture(c); tx.encoding = THREE.sRGBEncoding;
-    var face = t(new THREE.Mesh(new THREE.CircleGeometry(0.2, 40), new THREE.MeshStandardMaterial({ map: tx, roughness: 0.25, metalness: 0.2 })));
-    face.rotation.y = Math.PI / 2; face.position.set(-2.895, EYE_Y, EYE_Z); eye.add(face);
-    t(cyl(eye, 0.025, 0.025, 0.012, M(0x8f979e, { metalness: 0.6 }), -2.89, EYE_Y, EYE_Z, 0, Math.PI / 2));
-  })();
-  /* the beam. The real one is hard to see; it is drawn so its path is clear */
-  var eyeBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1, 10), new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.9, depthWrite: false }));
-  eyeBeam.rotation.z = Math.PI / 2; eyeBeam.position.set(0, EYE_Y, EYE_Z); eyeBeam.renderOrder = 5; eyeBeam.raycast = function () {};   /* drawn last, so the see-through doors do not wash it out */
-  scene.add(eyeBeam);
+  /* ---------- the model itself is drawn in t60xdrc-model.js, which the sorting line uses too ---------- */
+  var MD = T60Model.build(THREE, scene);
+  var parts = MD.parts, order = MD.order, pickables = MD.pickables, panelMats = MD.panelMats, M = MD.M, box = MD.box, feed = MD.feed, bale = MD.bale,
+    CH_Y = MD.CH_Y, CH_Z = MD.CH_Z, CH_MAX = MD.CH_MAX, chutePivot = MD.chutePivot, counterRefs = MD.counterRefs, covers = MD.covers, platen =
+    MD.platen, rodEnd = MD.rodEnd, rod = MD.rod, RAM_TOP = MD.RAM_TOP, RAM_TRAVEL = MD.RAM_TRAVEL, ROD_LEN = MD.ROD_LEN, pistonG = MD.pistonG,
+    wearPucks = MD.wearPucks, PU = MD.PU, boxCopies = MD.boxCopies, setBox = MD.setBox, encDoor = MD.encDoor, cbox = MD.cbox, swDots = MD.swDots, SW_Y
+    = MD.SW_Y, EJ_Y = MD.EJ_Y, EJ_Z = MD.EJ_Z, EJ_CZ = MD.EJ_CZ, EJ_AL = MD.EJ_AL, EJ_BODY_TOP = MD.EJ_BODY_TOP, EJ_MAX = MD.EJ_MAX, ejPivot =
+    MD.ejPivot, ejArms = MD.ejArms, ejCrossPin = MD.ejCrossPin, ejRod = MD.ejRod, ejClevis = MD.ejClevis, ejLed = MD.ejLed, makeBale = MD.makeBale,
+    ejBale = MD.ejBale, ejBaleStart = MD.ejBaleStart, ejBaleQ = MD.ejBaleQ, latchG = MD.latchG, ldMag = MD.ldMag, ldLed = MD.ldLed, bdMag = MD.bdMag,
+    bdLed = MD.bdLed, chA = MD.chA, chB = MD.chB, chDir = MD.chDir, chUp = MD.chUp, chBody = MD.chBody, chRod = MD.chRod, chLeds = MD.chLeds, EYE_Y =
+    MD.EYE_Y, eyeBeam = MD.eyeBeam, eyeLamps = MD.eyeLamps;
   function eyeStep() {
     var blocked = (S.sim && pileT >= EYE_Y - 0.04) || RAM_TOP - RAM_TRAVEL * smooth(S.ram) - 0.15 < EYE_Y;
     var len = blocked ? 0.45 : 5.8;
@@ -2881,34 +1755,8 @@ header { position: relative; }
     eyeLamps[1].material.color.setHex(blocked ? 0xffa21a : 0x55595e);
   }
 
-  /* splice box JB1 + conduit */
-  var jb = addPart('jb1', 'Splice box JB1 and conduit',
-    'The junction box on the side near the switches where the machine wiring is joined. Conduit runs carry the wires to the control panel (CP2) and to the power unit enclosure (CP1).',
-    'Keep the lid closed and sealed. Check conduit and fittings for cracks or crushing, and the wires inside for loose or burnt connections (power locked out).', [3.8, 1.6, -1.0]);
-  box(jb, 0.3, 0.75, 0.5, M(0xb4bcc2), 3.45, 7.95, -0.75);
-  box(jb, 0.06, 0.55, 0.36, M(0x6f7a84), 3.62, 7.95, -0.75);
-  hose(jb, [[3.5, 7.57, -0.6], [3.85, 6.7, 0.1], [3.95, 5.8, 0.4], [3.78, 5.2, 0.5]], 0.06, 0x6b747c);
-  hose(jb, [[3.5, 8.32, -0.9], [3.95, 8.6, -1.6], [4.3, 6.0, -1.95], [4.9, 3.0, -1.75], [5.3, 2.44, -1.95], [5.38, 2.48, -2.33]], 0.06, 0x6b747c);
-
-  /* clean-out rod (manual ill. 8) */
-  var rodPart = addPart('cleanout', 'Clean-out rod',
-    'A long steel rod with a T handle used to clear material jammed in the chamber. It is an accessory; the manual does not show where it is stored.',
-    'Keep it somewhere easy to reach, and straight. Only use it with the machine locked out.', [0, 0, 4]);
-  cyl(rodPart, 0.035, 0.035, 6.5, M(0x8f979e, { metalness: 0.7 }), 0, 0.08, 4.4, 0, Math.PI / 2);
-  box(rodPart, 0.06, 0.06, 0.6, M(BLACK), -3.2, 0.1, 4.4);
-
-  var PN = {"pu_tank": "Tank assembly H60XD-8141 \u00b7 access cover assembly T60XD-8142A \u00b7 2 in pipe plug T60XD-8199 \u00b7 3/4 in pipe plug T60XD-8198", "pu_sight": "Sight gauge T60XD-8148", "pu_filter": "Strainer T60XD-8332 \u00b7 strainer T60XD-8333", "pu_motor": "Electric motor T60XD-8136", "pu_coupling": "Adaptor with cover T60XD-8320 \u00b7 coupling half (motor) T60XD-8321 \u00b7 insert for coupling T60XD-8322 \u00b7 coupling half (pump) T60XD-8323", "pu_pump": "Main piston pump T60XD-8324", "pu_pump2": "Secondary pump T60XD-8325", "pu_relief_chute": "Secondary relief valve T60XD-8328", "pu_dir_b": "Directional valve H60-8605 \u00b7 secondary manifold T60XD-8330 \u00b7 closing plates T60XD-8129 / S60RC-8129", "pu_relief_main": "Main relief cartridge T60XD-8327", "pu_regen": "Regen valve T60XD-8334", "pu_dir_a": "Directional valve T60XD-8326 \u00b7 main manifold T60XD-8331 \u00b7 check valves T60XD-8338 and T60XD-8335 \u00b7 choke assembly T60XD-8339", "pu_breather": "Filter breather assembly T60XD-8147 \u00b7 breather element T60XD-8132", "pu_return": "Return filter assembly T60XD-8340 \u00b7 replacement cartridge T60XD-8341", "pu_gauges": "Pressure gauge T60XD-8337 (qty 2)", "pu_hoses": "1/4 x 190 in hose T60XD-8106 (qty 2)", "cylinder": "Cylinder T60XD-8140 \u00b7 90\u00b0 adaptor T60XD-8111 \u00b7 adaptor T60XD-8070", "hoses": "1-1/4 in hose, 192 in T60XD-8102 (336 in T60XD-80-119724) \u00b7 1 in hose, 192 in T60XD-8104 (336 in T60XD-80-119725)", "chutecyl": "Rear chute cylinder T60RC-8200 \u00b7 hoses T60XD-8106 (qty 2) \u00b7 elbows T60XD-8127 \u00b7 grommet C200-8051", "chutesw": "Magnetic switch SC45-9103 (qty 2) \u00b7 magnet SC45-8610 (qty 2)", "safety": "Safety switch N60STD-9011 (qty 2) \u00b7 magnet SC45-8610", "photoeye": "Photo eye M72-9676 \u00b7 reflector M60HPRC-9104 \u00b7 reflector cover SC45-7015", "jb1": "Junction box C200-9115 \u00b7 terminal blocks N60STD-9200 (qty 29) \u00b7 DIN rail N60STD-9465", "switches": "Limit switch N60STD-9481 (qty 3, LS1 / LS2 / LS3 and spare types)", "latch": "Turnbuckle C2YC-1325 \u00b7 link assembly T60XD-1408 \u00b7 short latch T60XD-1453 \u00b7 rubber hood latch T60RC-5425", "counter": "Door weight T60XD-7310 (qty 2) \u00b7 chain U-379 (qty 2) \u00b7 chain pulley M72HD-7201 (qty 4) \u00b7 bronze bushing 1387 (qty 4) \u00b7 chain link M60-7207 \u00b7 door guide M60STD-7212 \u00b7 weight pocket T60XD-1458 (qty 2)", "ram": "Platen T60XD-30-115592 \u00b7 platen guide T60XD-30-116605 \u00b7 safety cable T60XD-3020 \u00b7 bale full trip T60XD-3021 \u00b7 wear blocks T60XD-3055", "bale": "Unloading door T60XD-5401 \u00b7 door pin T60XD-5414 \u00b7 retractable dog T60XD-1215", "feed": "Load door T60RC-7300 \u00b7 door guide M60STD-7212", "chamber": "Chamber T60RC-1050 \u00b7 splash guard T60RC-1966 \u00b7 ejector guard T60XD-1278", "controls": "Remote box C200-9115 \u00b7 3-position selector TB04-9447 (qty 2) \u00b7 red push button TB04-9452 \u00b7 white / green / red LED HBCB05-9506 / 9509 / 9510"};
-  Object.keys(PN).forEach(function (k) { if (parts[k]) parts[k].pn = PN[k]; });
-
-  order.forEach(function (id) {
-    var p = parts[id];
-    p.group.traverse(function (o) {
-      if (o.isMesh) { o.userData.part = id; p.meshes.push(o); pickables.push(o); }
-    });
-  });
-
   /* ---------- state and controls ---------- */
-  var S = { encl: 0, enclT: 0, feed: 0, feedT: 0, bale: 0, baleT: 0, chute: 0, chuteT: 0, ram: 0, belt: false, ejRun: false, ejBaleOn: false, ejPhase: 0, ejTilt: 0, ejSlide: 0, ejDrop: 0, ejHold: 0, ejDet: false, cycle: false, dir: 1, hold: 0, xray: false, selected: null };
+  var S = { encl: 0, enclT: 0, cbox: 0, cboxT: 0, feed: 0, feedT: 0, bale: 0, baleT: 0, chute: 0, chuteT: 0, ram: 0, belt: false, ejRun: false, ejBaleOn: false, ejPhase: 0, ejTilt: 0, ejSlide: 0, ejDrop: 0, ejHold: 0, ejDet: false, cycle: false, dir: 1, hold: 0, xray: false, selected: null };
 
   var $ = function (id) { return document.getElementById(id); };
   var cycleBtn = $('cycleBtn'), feedBtn = $('feedBtn'), baleBtn = $('baleBtn'), chuteBtn = $('chuteBtn'), xrayBtn = $('xrayBtn'), rotateBtn = $('rotateBtn');
@@ -2991,6 +1839,12 @@ header { position: relative; }
       m.needsUpdate = true;
     });
   }
+  var cwBtn = $('cwBtn');
+  function showCovers(on) { covers.forEach(function (m) { m.visible = on; m.layers.set(on ? 0 : 31); }); }      /* a hidden cover must not catch clicks */
+  cwBtn.addEventListener('click', function () {
+    var off = cwBtn.getAttribute('aria-pressed') !== 'true';
+    setPressed(cwBtn, off); cwBtn.textContent = off ? 'Fit door weight covers' : 'Remove door weight covers'; showCovers(!off);
+  });
   var guardBtn = $('guardBtn');
   guardBtn.addEventListener('click', function () {
     var on = guardBtn.getAttribute('aria-pressed') !== 'true';
@@ -3013,7 +1867,7 @@ header { position: relative; }
   $('backBtn').addEventListener('click', function () {
     hoseVis(true);
     camera.position.set(-15, 11, -24);
-    controls.target.set(1.5, 5.5, -4);
+    controls.target.set(0, 5.2, -4.5);
     controls.update();
   });
   $('resetBtn').addEventListener('click', function () {
@@ -3036,7 +1890,7 @@ header { position: relative; }
     { name: 'Structure', ids: ['frame', 'chamber'] },
     { name: 'Doors', ids: ['feed', 'counter', 'bale', 'latch'] },
     { name: 'Hydraulic bale ejector', note: 'manual pp.51\u201353', ids: ['ej_plate', 'ej_cyl', 'ej_guard', 'ej_switch', 'ej_valve', 'ej_relief', 'ej_gauge', 'ej_hoses'] },
-    { name: 'Press and hydraulics', ids: ['ram', 'ramrod', 'cylinder', 'cylcap', 'cylweld', 'wear', 'hoses'] },
+    { name: 'Press and hydraulics', ids: ['ram', 'ramrod', 'cylinder', 'cylcap', 'cylweld', 'wear', 'hoses', 'hoseclamps'] },
     { name: 'Feed system', ids: ['conveyor', 'convmotor', 'convchain', 'convbrg', 'convestop', 'hopper', 'catchment', 'chute', 'chutecyl'] },
     { name: 'Controls and safety', ids: ['controls', 'switches', 'changuard', 'safety', 'chutesw', 'photoeye', 'jb1', 'warning'] },
     { name: 'Accessories', ids: ['cleanout'] }
@@ -3114,22 +1968,30 @@ header { position: relative; }
     setPressed($('enclDoorBtn'), open);
   }
   function pickBox(v) { setBox(v); setPressed($('boxVerBtn'), v === 'front'); }
-  $('boxVerBtn').addEventListener('click', function () { if (boxVer === 'front' && S.selected === 'pu_e_reset') select(null); pickBox(boxVer === 'front' ? 'side' : 'front'); });
+  $('boxVerBtn').addEventListener('click', function () { if (MD.boxVer() === 'front' && S.selected === 'pu_e_reset') select(null); pickBox(MD.boxVer() === 'front' ? 'side' : 'front'); });
   $('enclDoorBtn').addEventListener('click', function () { setEnclDoor(S.enclT < 0.5); });
   function hoseVis(v) { ['hoses', 'chutecyl', 'ej_hoses'].forEach(function (k) { if (parts[k]) parts[k].group.visible = v; }); }
+  function setCbox(open) { S.cboxT = open ? 1 : 0; $('cboxBtn').textContent = open ? 'Close control box' : 'Open control box'; setPressed($('cboxBtn'), open); }
+  $('cboxBtn').addEventListener('click', function () { setCbox(S.cboxT < 0.5); });
+  $('cbViewBtn').addEventListener('click', function () {
+    hoseVis(true);
+    camera.position.set(7.4, 5.1, 2.3);
+    controls.target.set(3.95, 4.55, 1.15);
+    controls.update();
+  });
   $('enclBtn').addEventListener('click', function () {
     hoseVis(false);
     setEnclDoor(true);
-    camera.position.set(0.7, 3.7, -3.5);
-    controls.target.set(5.2, 3.15, -3.4);
+    camera.position.set(-6.7, 3.7, -4.8);
+    controls.target.set(-2.2, 3.15, -4.7);
     controls.update();
     if (!S.xray) { S.xray = true; setPressed(xrayBtn, true); applyXray(); }
   });
   $('ejViewBtn').addEventListener('click', function () {
     hoseVis(true);
     setDoor('bale', true);
-    camera.position.set(-8.5, 5.0, -12.0);
-    controls.target.set(0, 1.5, -0.6);
+    camera.position.set(8.5, 3.6, -4.6);
+    controls.target.set(0, 1.5, -1.0);
     controls.update();
     if (!S.xray) { S.xray = true; setPressed(xrayBtn, true); applyXray(); }
   });
@@ -3144,8 +2006,8 @@ header { position: relative; }
   });
   $('powerBtn').addEventListener('click', function () {
     hoseVis(true);
-    camera.position.set(14.2, 6.6, -12.6);
-    controls.target.set(6.4, 1.7, -4.5);
+    camera.position.set(8.4, 3.9, -8.6);
+    controls.target.set(-0.7, 1.9, -4.9);      /* from the open right side, looking in under the conveyor */
     controls.update();
   });
 
@@ -3451,7 +2313,7 @@ header { position: relative; }
   function select(id) {
     if (id && XV && XV.on()) XV.exit();
     S.selected = id;
-    if (id === 'pu_e_reset' && boxVer !== 'front') pickBox('front');      /* only that version has it */
+    if (id === 'pu_e_reset' && MD.boxVer() !== 'front') pickBox('front');      /* only that version has it */
     if (id && activeTab !== 'ts') showTab('parts');
     order.forEach(function (k) {
       var on = k === id;
@@ -3545,11 +2407,13 @@ header { position: relative; }
   xScene.add(xRoot, new THREE.HemisphereLight(0xffffff, 0x8b9098, 0.95));
   (function () { var l = sun.clone(); l.castShadow = false; xScene.add(l); })();
   function buildExploded() {
-    var was = boxVer;                                            /* taking the copies flips between the two boxes */
+    showCovers(true); cbox.set(0); cbox.show(true);                                /* copied with the door shut */
+    var was = MD.boxVer();                                            /* taking the copies flips between the two boxes */
     var secs = BalerSections.build({ parts: parts, r: {
       platen: platen, rod: rod, latch: latchG, encDoor: encDoor, ejPivot: ejPivot, ejArms: ejArms, ejCrossPin: ejCrossPin,
-      ejRod: ejRod, ejClevis: ejClevis, chBody: chBody, chRod: chRod, SW_Y: SW_Y, boxVer: function () { return boxVer; }, setBox: setBox, boxCopies: boxCopies } }, xRoot);
+      ejRod: ejRod, ejClevis: ejClevis, chBody: chBody, chRod: chRod, SW_Y: SW_Y, boxVer: MD.boxVer, setBox: setBox, boxCopies: boxCopies } }, xRoot);
     setBox(was);
+    showCovers(cwBtn.getAttribute('aria-pressed') !== 'true');
     XV = SectionViewer({
       list: BalerSections.LIST, whole: 'Back to model', note: BalerSections.NOTE, side: 150, sections: secs,
       scene: xScene, camera: camera, rootG: xRoot, stage: stage, cvs: dom, showTab: showTab,
@@ -3796,7 +2660,7 @@ header { position: relative; }
     order.forEach(function (id) {
       var b = badges[id];
       if (!b) return;
-      if (!showNums || (id === 'pu_e_reset' && boxVer !== 'front')) { b.style.display = 'none'; return; }
+      if (!showNums || (id === 'pu_e_reset' && MD.boxVer() !== 'front')) { b.style.display = 'none'; return; }
       bv.copy(parts[id].anchor).add(parts[id].group.position);
       var dist = bv.distanceTo(camera.position);
       var p = bv.clone().project(camera);
@@ -4166,18 +3030,18 @@ header { position: relative; }
     S.feed += (S.feedT - S.feed) * k;
     S.encl += (S.enclT - S.encl) * k;
     PU.doors.forEach(function (d) { d.rotation.y = smooth(S.encl) * 1.3; });
+    S.cbox = Math.abs(S.cboxT - S.cbox) < 0.001 ? S.cboxT : S.cbox + (S.cboxT - S.cbox) * k;
+    cbox.set(smooth(S.cbox)); cbox.show(S.cbox > 0 || S.xray);   /* behind the shut door, nothing inside needs drawing */
     S.bale += (S.baleT - S.bale) * k;
     S.chute += (S.chuteT - S.chute) * k;
-    if (S.belt && !reduceMotion) { var bd = dt * (S.sim ? 2.2 : 0.8); beltOff = (beltOff + bd) % (CN * CP); moveBelt(); chainStep(bd); }
+    if (S.belt && !reduceMotion) { var bd = dt * (S.sim ? 2.2 : 0.8); MD.stepBelt(bd); }
 
     feed.pivot.position.y = 5.95 + S.feed * 2.0;
-    var armY = 5.95 + S.feed * 2.0 + 0.3, wy = 7.0 - S.feed * 2.0;
-    counterRefs.forEach(function (c) {
-      c.w.position.y = wy;
-      c.cd.scale.y = 8.4 - armY; c.cd.position.y = (8.4 + armY) / 2;
-      c.cw.scale.y = 8.4 - (wy + 0.6); c.cw.position.y = (8.4 + wy + 0.6) / 2;
-    });
-    bale.pivot.rotation.y = -S.bale * Math.PI * 0.6;
+    counterRefs.forEach(function (c) { c.w.position.y = 7.0 - S.feed * 2.0; c.chain.set(S.feed * 2.0); });
+    bale.pivot.rotation.y = bdMag.rotation.y = -S.bale * Math.PI * 0.6;
+    ldMag.position.y = feed.pivot.position.y;
+    ldLed.material.color.setHex(S.feed < 0.02 ? 0x39d353 : 0x55595e);
+    bdLed.material.color.setHex(S.bale < 0.02 ? 0x39d353 : 0x55595e);
     chutePivot.rotation.x = -S.chute * CH_MAX;
     var chphi = -S.chute * CH_MAX, chc = Math.cos(chphi), chs = Math.sin(chphi);
     chB.set(2.2, CH_Y + 1.3 * chc + 0.2 * chs, CH_Z + 1.3 * chs - 0.2 * chc);
@@ -4222,6 +3086,7 @@ header { position: relative; }
     }
     var ejth = S.ejTilt * EJ_MAX, ejc = Math.cos(ejth), ejs_ = Math.sin(ejth);
     ejPivot.rotation.x = ejth;
+    ejLed.material.color.setHex(S.ejTilt < 0.02 ? 0xffc21a : 0x55595e);
     var ejby = EJ_Y + 0.15 * ejc + 2.45 * ejs_, ejbz = EJ_Z + 0.15 * ejs_ - 2.45 * ejc;
     var ejdz = EJ_CZ - ejbz, ejdy = Math.sqrt(EJ_AL * EJ_AL - ejdz * ejdz), ejcy = ejby + ejdy;
     ejArms.forEach(function (a) {

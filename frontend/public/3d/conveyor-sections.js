@@ -3,7 +3,7 @@
    comes off, so the same geometry is used assembled in the whole line and pulled apart in the exploded view.
 
    Every part says how we know about it:
-     pic  it can be seen in the site photos and videos of 10 and 22 Dec 2026
+     pic  it can be seen in the site photos and videos of 10, 22 and 23 Dec 2026
      con  told to us by the people who run the line, but not visible in a photo
      rec  the CMMS records mention it (work order, invoice, downtime, purchase order)
      mod  it was already in the earlier model, which was drawn by eye from site photos
@@ -14,13 +14,13 @@
 
   /* In line order. The ones without parts are shown greyed out in the picker. */
   var SECTIONS = [
-    { id: 'pit', title: 'Pit and rotors', view: { th: 1.0, ph: .85 } },
+    { id: 'pit', title: 'Pit and rotors', view: { th: 2.2, ph: .95 } },
     { id: 'inc1', title: 'Pit conveyor', view: { th: 2.72, ph: 1.12 } },
     { id: 'trommel', title: 'Trommel', view: { th: 2.62, ph: 1.12 } },
     { id: 'belt', title: 'Picking belt', view: { th: 2.72, ph: 1.08 } },
     { id: 'inc2', title: 'Hopper conveyor', view: { th: 2.72, ph: 1.12 } },
     { id: 'hopper', title: 'Surge hopper and chute', view: { th: .8, ph: 1.2 } },
-    { id: 'elec', title: 'Buttons and electrics', view: { th: .62, ph: 1.05 } },
+    { id: 'elec', title: 'Buttons and electrics', view: { th: .95, ph: 1.2 } },
   ]
 
   /* ---------- building blocks ---------- */
@@ -265,7 +265,7 @@
     var cross = b.part('cross', 'Cross members', 'asm', 'Number and position are assumed.',
       'Tie the two side frames together and hold up the table.', 'Cracked welds and rust, especially low down near the pit.')
     var cr = cross.piece(gg, [0, 0, 0])
-    ;[1, 2.9, 4.9, 6.9].forEach(function (x) { box(cr, .09, .09, w + .04, cross.mat('blue'), x, YC, 0) })
+    ;[1, 2.9, 4.9, 6.9, 8.9].forEach(function (x) { box(cr, .09, .09, w + .04, cross.mat('blue'), x, YC, 0) })
 
     var headP = b.part('headpulley', 'Head pulley and drive shaft', 'rec', 'The bearings and shaft were found misaligned on 18 Dec 2026. Pulley size is assumed.',
       'The top pulley. The motor turns its shaft and the pulley pulls the belt up the slope.',
@@ -294,8 +294,8 @@
     gear.piece(gg, [1.15, 0, -1.4]).add(gx); motor.piece(gg, [1.15, .55, -1.4]).add(mo)
     gearedMotor(gear, gx, motor, mo, .34)
 
-    var tailP = b.part('tailpulley', 'Tail pulley and shaft', 'mod', 'The earlier model notes a bag on the tail shaft, seen in the pit photos. Pulley size is assumed.',
-      'The bottom pulley, down in the pit, where the belt turns back up.',
+    var tailP = b.part('tailpulley', 'Tail pulley and shaft', 'con', 'Confirmed on site: this end of the conveyor sits under the rotors. The earlier model notes a bag on the tail shaft, seen in the pit photos. Pulley size is assumed.',
+      'The bottom pulley, down in the pit under the hopper, where the belt turns back up.',
       'Bags, strapping and wire wrapped on the shaft, water in the pit, and built-up dirt on the pulley face.')
     var tp = tailP.piece(gg, [-1.15, 0, 0])
     round(tp, R, w - .04, tailP.mat('steelL'), XT, YC, 0)
@@ -309,9 +309,9 @@
     var ret = b.part('return', 'Return rollers and guards', 'pic', 'One shows under the belt in the photos, with debris packed in it. Two sets with three wheels each is confirmed on site; their exact places, size and what they are made of are assumed.',
       'Three wheels on each shaft hold up the empty belt on its way back down. They run beside and between the rows of cleats. The blue plates each side guard them.',
       'Rubbish packed around the wheels, which the photos show now. All three should turn freely, with no flat spots, and line up with the gaps between the cleats.')
-    ;[2.6, 5.15].forEach(function (x) { returnWheels(ret, gg, x, YC - RO, w, ret.mat('blue')) })
+    ;[4.6, 7.15].forEach(function (x) { returnWheels(ret, gg, x, YC - RO, w, ret.mat('blue')) })
 
-    var S1 = 1.35, S2 = 6.1, lz = w / 2 + .19
+    var S1 = 1.35, S2 = 8.1, lz = w / 2 + .19
     var plates = b.part('plates', 'Leg mounting plates', 'pic', 'Bolted plates where each leg meets the frame.',
       'Join the legs to the side frames.', 'Loose or missing bolts, and cracks around the holes.')
     ;[-1, 1].forEach(function (k) {
@@ -335,7 +335,7 @@
       var wg = walls.piece(gg, [0, 1.75, k * .75]), z = k * (w / 2 + .06), X0 = .05, X1 = L + .38
       box(wg, X1 - X0, .62, .02, walls.mats.grey, (X0 + X1) / 2, .41, z)
       box(wg, X1 - X0, .02, .07, walls.mats.grey, (X0 + X1) / 2, .72, z + k * .03)
-      ;[1.5, 4.1, 6.7].forEach(function (x) { box(wg, .03, .6, .06, walls.mat('steel'), x, .41, z + k * .03) })
+      ;[2.2, 4.6, 7, 9].forEach(function (x) { box(wg, .03, .6, .06, walls.mat('steel'), x, .41, z + k * .03) })
       outline(wg)
     })
 
@@ -343,9 +343,9 @@
       'Keep hands and falling bottles away from the moving belt, while the belt can still be seen.',
       'All panels in place and tied or bolted down before the line starts.')
     mesh.mats.cage = cageMat(5, 4)
-    var mg = mesh.piece(gg, [0, 3.35, 0]), PN = 5, PL = (L - .3) / PN
+    var mg = mesh.piece(gg, [0, 3.35, 0]), PN = 5, M0 = 2.15, PL = (L - .1 - M0) / PN /* none under the hopper, where the bottles drop in */
     for (i = 0; i < PN; i++) {
-      var mx = .2 + PL * (i + .5)
+      var mx = M0 + PL * (i + .5)
       var pane = add(mg, new THREE.PlaneGeometry(PL - .08, w), mesh.mats.cage, mx, .75, 0); pane.rotation.x = -Math.PI / 2
       ;[-1, 0, 1].forEach(function (k) { box(mg, .035, .03, w + .1, mesh.mat('steelL'), mx + k * (PL / 2 - .04), .75, 0) })
       ;[-1, 1].forEach(function (k) { box(mg, PL - .06, .03, .035, mesh.mat('steelL'), mx, .75, k * (w / 2 + .03)) })
@@ -374,7 +374,7 @@
 
   /* ---------- the pit: a stepped steel hopper with two finger rotors at the bottom ----------
      World space. H.x0 is the bottle bay end, H.wall the plate at the conveyor end, H.x1 the end of the trench. */
-  function pit(g, H, mat, shells, cageMat) {
+  function pit(g, H, mat, shells, cageMat, c) {
     var b = sectionBuilder(mat, shells)
     function quad(p, parent, m, a, c, d, e) {
       var geo = new THREE.BufferGeometry()
@@ -384,12 +384,19 @@
     }
     var Z = H.hz, X0 = H.x0, XW = H.wall
     /* the step half way down, and the throat at the bottom */
-    var SX = X0 + .95, SY = -.72, SZ = .98, LZ = .8, TX = X0 + 1.3, TY = -1.28, TZ = .5
+    var SX = X0 + .95, SY = -.72, SZ = .98, LZ = .8, TX = X0 + 1.3, TZ = .5
+    /* The tail of the conveyor c lies under the hopper, and the rotors and their motors slope with it (site photos of 23 Dec 2026).
+       lineY: height, at x, of a line parallel to the belt and h off its surface. The bottom edge of the hopper follows the belt. */
+    var CA = c.dir[0], TAN = c.dir[1] / c.dir[0], RH = .93
+    function lineY(x, h) { return c.p0[1] + (x - c.p0[0]) * TAN + h / CA }
+    function edge(x) { return lineY(x, .74) }
+    function slope(q) { var t = new THREE.Group(); t.position.set(c.p0[0], c.p0[1], 0); t.rotation.z = c.ang; q.add(t); return t }
+    function W(s, h, z) { return [c.p0[0] + c.dir[0] * s + c.n[0] * h, c.p0[1] + c.dir[1] * s + c.n[1] * h, z] }
 
     var ramp = b.part('ramp', 'Entry ramp', 'pic', 'The pale plate on the bottle bay side. It looks newer than the rest.',
       'Bottles are pushed down this plate from the bay into the pit.', 'Lifted edges, loose fixings and worn spots.')
     ramp.mats.pale = new THREE.MeshStandardMaterial({ color: 0x85837a, roughness: .85, metalness: .1, side: THREE.DoubleSide })
-    quad(ramp, ramp.piece(g, [-1.5, .7, 0]), 'pale', [X0, 0, -Z], [X0, 0, Z], [SX, SY, SZ], [SX, SY, -SZ])
+    quad(ramp, ramp.piece(g, [-1.6, 2.1, 0]), 'pale', [X0, 0, -Z], [X0, 0, Z], [SX, SY, SZ], [SX, SY, -SZ])
 
     var sides = b.part('sides', 'Upper side plates', 'pic', 'The two wide rusty plates, one each side.',
       'Slide bottles in towards the middle of the pit.', 'Holes, rust and bottles or dirt caught along the step.')
@@ -399,11 +406,14 @@
       quad(sides, q, 'rust', [SX, SY, k * SZ], [XW, SY, k * SZ], [XW, SY - .06, k * LZ], [SX + .1, SY - .06, k * LZ])
     })
 
-    var throat = b.part('throat', 'Throat plates', 'pic', 'The steep plates below the step, closing in to the opening over the rotors.',
+    var throat = b.part('throat', 'Throat plates', 'pic', 'The steep plates below the step, closing in to the opening over the rotors. Their bottom edge slopes with the conveyor (photos of 23 December 2026), whose bottom end sits under the rotors (confirmed on site).',
       'Funnel the bottles down onto the rotors.', 'Holes, wear and strapping caught on the edges.')
     var tg = throat.piece(g, [0, -.1, 0])
-    ;[-1, 1].forEach(function (k) { quad(throat, tg, 'rust', [SX + .1, SY - .06, k * LZ], [XW, SY - .06, k * LZ], [XW, TY, k * TZ], [TX, TY, k * TZ]) })
-    quad(throat, tg, 'rust', [SX, SY, -SZ], [SX, SY, SZ], [TX, TY, TZ], [TX, TY, -TZ])
+    ;[-1, 1].forEach(function (k) { quad(throat, tg, 'rust', [SX + .1, SY - .06, k * LZ], [XW, SY - .06, k * LZ], [XW, edge(XW), k * TZ], [TX, edge(TX), k * TZ]) })
+    quad(throat, tg, 'rust', [SX, SY, -SZ], [SX, SY, SZ], [TX, edge(TX), TZ], [TX, edge(TX), -TZ])
+    ;[-1, 1].forEach(function (k) { quad(throat, tg, 'rust', [SX, SY, k * SZ], [SX + .1, SY - .06, k * LZ], [TX, edge(TX), k * TZ], [TX, edge(TX), k * TZ]) })
+    /* rusty steel edging along the bottom of each side plate */
+    var ts = slope(tg); [-1, 1].forEach(function (k) { box(ts, (XW - TX) / CA, .09, .03, throat.mat('rust'), (.26 + 2.06) / 2, .79, k * (TZ + .025)) })
 
     var wall = b.part('wall', 'End wall plates', 'pic', 'Two dark plates bolted side by side at the conveyor end.',
       'Hold the bottles in the pit, away from the conveyor above them.', 'Missing bolts, and the gap between the two plates.')
@@ -416,14 +426,14 @@
 
     /* rotors: a shaft along the pit with bars through it. Left and right as seen from the bottle bay:
        the page mirrors the finished line, so left is z > 0. */
-    var RATE = 2.2 /* turning speed, radians a second: assumed */, RY = -1.12, RX0 = TX - .1, RX1 = XW - .05, rotors = []
+    var RATE = 2.2 /* turning speed, radians a second: assumed */, RX0 = .52, RX1 = 2.12 /* from and to, along the belt */, rotors = []
     ;[[1, 'left', 'Left rotor', 'Stopped turning in January 2026.'], [-1, 'right', 'Right rotor', 'In the photos it is wrapped in rags and a black bag.']].forEach(function (d) {
-      var p = b.part('rotor' + d[1], d[2], 'pic', d[3] + ' Left and right are as seen from the bottle bay. Confirmed on site: the two rotors turn inwards at the top, pulling bottles down between them. The speed is assumed.',
+      var p = b.part('rotor' + d[1], d[2], 'pic', d[3] + ' Left and right are as seen from the bottle bay. Confirmed on site: the two rotors turn inwards at the top, pulling bottles down between them. The speed drive in the electrical panel sets their speed; the speed shown here is assumed. The rotors slope because their motors and gearboxes do, in the photos of 23 December 2026.',
         'A shaft with a row of steel fingers. It turns to stir the bottles and feed them down to the conveyor.',
         'Bags, wire and strapping wrapped on the shaft, which is cleaned off often. Also bent fingers and pallets or wood in the pit.')
       var q = p.piece(g, [0, 1.75, d[0] * .3]), spin = new THREE.Group()
-      spin.position.set(0, RY, d[0] * .26); q.add(spin); rotors.push({ o: spin, k: d[0] })
-      rod(spin, .045, RX1 - RX0 + .25, p.mat('rust'), (RX0 + RX1) / 2, 0, 0, 14)
+      spin.position.set(0, RH, d[0] * .26); slope(q).add(spin); rotors.push({ o: spin, k: d[0] })
+      rod(spin, .045, RX1 + .3 - .02, p.mat('rust'), (RX1 + .3 + .02) / 2, 0, 0, 14)
       var n = 9
       for (var i = 0; i < n; i++) {
         var f = add(spin, new THREE.CylinderGeometry(.015, .015, .42, 8), p.mat('steelL'), RX0 + .08 + i * (RX1 - RX0 - .16) / (n - 1), 0, 0)
@@ -433,39 +443,138 @@
 
     var bear = b.part('rotorbearings', 'Rotor bearings', 'asm', 'Hidden in the photos. One at each end of each shaft is assumed.',
       'Hold the ends of the rotor shafts.', 'Noise, play in the shaft, and water or dirt getting in.')
-    ;[RX0 - .1, RX1 + .1].forEach(function (x, i) {
-      var q = bear.piece(g, [i ? .5 : -.5, 1.75, 0])
+    ;[.22, RX1 + .22].forEach(function (x, i) {
+      var q = slope(bear.piece(g, [i ? .5 : -.5, 1.75, 0]))
       ;[-1, 1].forEach(function (k) {
-        box(q, .05, .24, .2, bear.mat('steelL'), x, RY, k * .26)
-        rod(q, .085, .1, bear.mat('blue'), x, RY, k * .26, 20)
+        box(q, .05, .24, .2, bear.mat('steelL'), x, RH, k * .26)
+        rod(q, .085, .1, bear.mat('blue'), x, RH, k * .26, 20)
       })
     })
 
-    var mot = b.part('rotormotors', 'Rotor motors', 'rec', 'One rotor motor was replaced in March 2026 (work order 1058), and a damaged fan on the left rotor in January. They are not in the photos: one each at the bottle bay end is assumed.',
-      'Turn the rotors, one motor each.', 'If one rotor stops, check its motor, fan and breaker before anything else.')
-    var mq = mot.piece(g, [-1.35, 1.75, 0])
-    ;[-1, 1].forEach(function (k) {
-      var z = k * .26
-      rod(mq, .1, .36, mot.mat('steelL'), RX0 - .38, RY, z, 20)
-      for (var i = 0; i < 6; i++) rod(mq, .118, .012, mot.mat('steelL'), RX0 - .5 + i * .045, RY, z, 20)
-      rod(mq, .118, .08, mot.mat('steel'), RX0 - .6, RY, z, 20)
-      box(mq, .13, .07, .1, mot.mat('steel'), RX0 - .36, RY + .13, z)
+    /* one geared motor on the low end of each rotor. In here x runs up the slope, y is off the belt, and the rotor shaft is at y = RH.
+       The motor sits beside the shaft (parallel to it), on the side away from the belt. */
+    var PH = 'Site photos of 23 December 2026. ', MH = RH + .2, GREY = 0x87958f, CREAM = 0xa3a49c
+    var gbx = b.part('rotorgear', 'Rotor gearboxes (2)', 'pic', PH + 'Grey, one on the low end of each rotor, under the entry ramp. The motor lies alongside the rotor shaft, not in line with it. The make cannot be read.',
+      'Turn the motor\u2019s speed into slow, strong turning of the rotor. The rotor shaft goes into the back of the gearbox.', 'Oil leaks, loose bolts, rust, and noise. Keep the breather plug clear and the water below the gearboxes. The caution stickers are partly gone.')
+    var mot = b.part('rotormotors', 'Rotor motors (2)', 'pic', PH + 'Pale grey motors, bolted to the gearboxes and hanging down towards the pit floor. The nameplate is there but cannot be read in the photo. One was replaced in March 2026 (work order 1058), and a damaged fan on the left one in January. Confirmed on site: they run from the speed drive in the electrical panel.',
+      'Turn the rotors, one motor each.', 'Water and caps building up round them: they hang just above the pit floor. In the photos the outer cover of the pale cable to the left motor is stripped and its wires show. Lock out the power and have an electrician repair it. If both stop, look at the speed drive. If only one stops, look at its breaker in the rotor control box.')
+    ;[1, -1].forEach(function (k) {
+      var z = k * .26, q = slope(gbx.piece(g, [-1.5, .9, k * .35])), G = own(gbx, 'grey', GREY, .6, .15), st = gbx.mat('steelL'), i, a
+      /* long flat housing: round by the motor, narrower round the shaft */
+      var sh = new THREE.Shape(); sh.moveTo(-.105, -.05); sh.lineTo(-.15, .17); sh.absarc(0, .2, .15, Math.PI, 0, true); sh.lineTo(.105, -.05); sh.absarc(0, -.03, .107, 0, -Math.PI, true); sh.closePath()
+      var ho = add(q, new THREE.ExtrudeGeometry(sh, { depth: .22, bevelEnabled: true, bevelSize: .008, bevelThickness: .008, bevelSegments: 2, curveSegments: 18 }), G, -.24, RH, z); ho.rotation.y = Math.PI / 2
+      rod(q, .152, .13, G, -.31, MH, z, 32); rod(q, .158, .025, G, -.262, MH, z, 32); rod(q, .158, .02, G, -.375, MH, z, 32)
+      var neck = add(q, new THREE.CylinderGeometry(.115, .092, .17, 28), G, -.465, MH, z); neck.rotation.z = -Math.PI / 2
+      rod(q, .15, .022, G, -.556, MH, z, 32)
+      for (i = 0; i < 6; i++) { a = i * Math.PI / 3 + .5; rod(q, .013, .02, st, -.39, MH + Math.cos(a) * .135, z + Math.sin(a) * .135, 6) }
+      /* lifting ear with its hole, and a second one at the far corner */
+      ;[[-.31, .33], [-.07, .335]].forEach(function (e, n) {
+        var es = new THREE.Shape(), w = n ? .05 : .085, t = n ? .05 : .11; es.moveTo(-w, 0); es.lineTo(-.024, t); es.absarc(0, t, .024, Math.PI, 0, true); es.lineTo(w, 0); es.closePath()
+        var ho2 = new THREE.Path(); ho2.absarc(0, t - .006, .012, 0, Math.PI * 2, true); es.holes.push(ho2)
+        add(q, new THREE.ExtrudeGeometry(es, { depth: .035, bevelEnabled: false }), G, e[0], RH + e[1], z - .0175)
+      })
+      /* cover over the end of the rotor shaft, on the motor side */
+      rod(q, .085, .03, G, -.262, RH - .02, z, 26); rod(q, .05, .03, gbx.mat('rust'), -.29, RH - .02, z, 20)
+      rod(q, .014, .03, gbx.mat('black'), -.33, MH + .15, z + .05, 10)
+      var sk = add(q, new THREE.CylinderGeometry(.1535, .1535, .05, 10, 1, true, .62, .5), own(gbx, 'caution', 0xe9bb1a, .6), -.32, MH, z); sk.rotation.z = Math.PI / 2
+
+      var m = slope(mot.piece(g, [-2.5, .5, k * .35])), C = own(mot, 'cream', CREAM, .65, .05), sl = mot.mat('steelL')
+      rod(m, .158, .024, C, -.58, MH, z, 32)
+      for (i = 0; i < 4; i++) { a = i * Math.PI / 2 + Math.PI / 4; rod(m, .016, .05, mot.mat('rust'), -.6, MH + Math.cos(a) * .135, z + Math.sin(a) * .135, 6) }
+      rod(m, .1, .36, C, -.76, MH, z, 28)
+      for (i = 0; i < 30; i++) { a = i * Math.PI / 15; var fin = box(m, .29, .02, .005, C, -.765, MH + Math.cos(a) * .107, z + Math.sin(a) * .107); fin.rotation.x = a }
+      rod(m, .115, .17, C, -1.0, MH, z, 32)
+      var end = add(m, new THREE.CylinderGeometry(.092, .115, .035, 32), C, -1.102, MH, z); end.rotation.z = Math.PI / 2
+      rod(m, .07, .006, mot.mat('black'), -1.121, MH, z, 24)
+      ;[.6, 2.7, 4.8].forEach(function (t) { rod(m, .009, .02, mot.mat('rust'), -.95, MH + Math.cos(t) * .115, z + Math.sin(t) * .115, 8).rotation.set(t, 0, 0) })
+      /* wiring box: on top of the right motor, on the outside of the left one */
+      var tb = new THREE.Group(); tb.position.set(-.72, MH, z); tb.rotation.x = k > 0 ? Math.PI / 2 : 0; m.add(tb)
+      box(tb, .11, .05, .11, C, 0, .115, 0); box(tb, .155, .05, .15, C, 0, .16, 0); box(tb, .162, .014, .157, C, 0, .19, 0)
+      ;[-1, 1].forEach(function (u) { [-1, 1].forEach(function (v) { add(tb, new THREE.CylinderGeometry(.009, .009, .008, 8), mot.mat('rust'), u * .064, .2, v * .062) }) })
+      round(tb, .02, .05, mot.mat('black'), .02, .155, -k * -.095 * (k > 0 ? -1 : 1), 10)
+      if (k > 0) box(m, .14, .004, .07, own(mot, 'plate', 0x6d675b, .5, .3), -.75, MH + .119, z)
     })
 
-    var pan = b.part('pan', 'Bottom pan', 'asm', 'The bottom is hidden in the photos. A sloping plate under the rotors is assumed.',
-      'Catches the bottles under the rotors and leads them to the tail of the conveyor.', 'Water, dirt and packed bottles.')
-    var pq = pan.piece(g, [0, -.75, 0])
-    quad(pan, pq, 'rust', [TX - .1, TY - .1, -TZ], [TX - .1, TY - .1, TZ], [XW + .3, -1.62, TZ], [XW + .3, -1.62, -TZ])
-    ;[-1, 1].forEach(function (k) { quad(pan, pq, 'rust', [TX - .1, TY - .1, k * TZ], [XW + .1, -1.56, k * TZ], [XW + .1, TY, k * TZ], [TX - .1, TY, k * TZ]) })
+    /* the control box for the rotors: outside of the right-hand hopper plate, on a level steel rail. Its face looks to -z */
+    var BX = -12.95, BY = -1.28, BZ = -.74, BW = .3, BH = .38, BD = .27, SHELL = 0x9fa59d
+    function quiet(p, n) { return own(p, n, SHELL, .7, .1) }
+    function front(q, p, name, w, h, x, y, z, draw) {
+      var cv = document.createElement('canvas'), k = cv.getContext('2d'); cv.width = 256; cv.height = Math.round(256 * h / w)
+      k.translate(256, 0); k.scale(-1, 1); draw(k, 256, cv.height)
+      p.mats[name] = new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(cv), roughness: .6, metalness: 0 })
+      add(q, new THREE.PlaneGeometry(w, h), p.mats[name], x, y, z).rotation.y = Math.PI
+    }
+    var cb = b.part('rotorbox', 'Rotor control box', 'pic', PH + 'A grey steel box on the outside of the hopper, on the side of the pickers\u2019 mesh screens, bolted to a level steel rail. Size and exact place are judged by eye.',
+      'Holds a breaker for each rotor motor. The speed drive in the main electrical panel sets the speed.', 'The door latch is missing and the door is tied shut with wire, so water and dirt can get in and live parts can be reached. Fit a proper latch. Check the cable entries underneath are sealed.')
+    var cq = cb.piece(g, [-.5, .3, -2.9]), cs = quiet(cb, 'shell'), t = .008
+    box(cq, BW, BH, t, cs, BX, BY, BZ); [-1, 1].forEach(function (k) { box(cq, t, BH, BD, cs, BX + k * (BW / 2 - t / 2), BY, BZ - BD / 2); box(cq, BW, t, BD, cs, BX, BY + k * (BH / 2 - t / 2), BZ - BD / 2)
+      box(cq, .022, BH, t, cs, BX + k * (BW / 2 - .011), BY, BZ - BD); box(cq, BW, .022, t, cs, BX, BY + k * (BH / 2 - .011), BZ - BD)
+      box(cq, .04, BH * .8, t, cs, BX + k * (BW / 2 + .02), BY, BZ + .004) })
+    box(cq, .72, .05, .012, cb.mat('rust'), BX, BY + .08, BZ + .045); [-1, 1].forEach(function (k) { box(cq, .72, .012, .04, cb.mat('rust'), BX, BY + .08 + k * .025, BZ + .028); box(cq, .04, .04, .06, cb.mat('rust'), BX + k * .33, BY + .08, BZ + .075) })
+    ;[-.08, 0, .08].forEach(function (d) { add(cq, new THREE.CylinderGeometry(.02, .02, .03, 8), cb.mat('black'), BX + d, BY - BH / 2 - .012, BZ - .09) })
 
-    var trench = b.part('trench', 'Conveyor trench', 'pic', 'The open concrete trench behind the end wall, with the kerb round it. Depth is estimated. The photos show loose bottles and rubbish lying in it.',
+    var cd = b.part('rotordoor', 'Control box door and lights', 'pic', PH + 'Two round red lights at the top. It hinges on the uphill side. Their red wires go to the contacts beside the breakers; whether they light when a motor runs or when its breaker trips is not known.',
+      'Closes the box and shows the state of the two rotor breakers.', 'Ask the electrician what each light means and label it. Replace a dead lamp. Fit a proper latch in place of the wire.')
+    var dq = cd.piece(g, [-.5, .3, -4.3]), dz = BZ - BD - .012, dm = quiet(cd, 'shell'), red = own(cd, 'red', 0xd8262b, .35)
+    box(dq, BW, BH, .012, dm, BX, BY, dz)
+    ;[-.075, .085].forEach(function (d) { round(dq, .029, .012, cd.mat('steel'), BX + d, BY + .105, dz - .01, 24); round(dq, .025, .03, red, BX + d, BY + .105, dz - .025, 24); box(dq, .04, .05, .05, cd.mat('black'), BX + d, BY + .105, dz + .03) })
+    ;[.05, -.09].forEach(function (d) { box(dq, .03, .05, .02, cd.mat('black'), BX + BW / 2, BY + d, dz - .004) })
+    box(dq, .012, .04, .004, cd.mat('black'), BX - BW / 2 + .018, BY + .01, dz - .007)
+    function wire(q, m, r, pts, n) { return add(q, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(function (v) { return new THREE.Vector3(v[0], v[1], v[2]) }), false, 'centripetal'), n || 40, r, 8, false), m, 0, 0, 0) }
+    wire(dq, cd.mat('steelL'), .003, [[BX - .13, BY + .02, dz - .012], [BX - .16, BY + .01, dz - .02], [BX - .158, BY - .08, dz - .012], [BX - .13, BY - .2, dz - .004]])
+    /* red wires across the back of the door, from the hinge side to each light */
+    ;[-.075, .085].forEach(function (d, n) { [0, .012].forEach(function (o) { wire(dq, own(cd, 'redwire', 0xb3303a), .0035, [[BX + .149, BY - .06 - n * .03, dz + .003], [BX + .125, BY - .058 - n * .03, dz + .016], [BX + .1, BY - .05 - n * .03 + o, dz + .022], [BX + d + .03, BY + .02 + o, dz + .03], [BX + d - .008 + o, BY + .08, dz + .045]]) }) })
+    shells.push(cs, dm) /* "See inside" makes the box and its door clear */
+    /* the door hangs from a pivot on its hinge line, so it can swing open in the whole line */
+    var hinge = new THREE.Group(), leaf = new THREE.Group(), swing = 0, apart = 0
+    dq.children.slice().forEach(function (o) { leaf.add(o) })
+    hinge.position.set(BX + BW / 2, 0, dz); leaf.position.copy(hinge.position).negate(); hinge.add(leaf); dq.add(hinge)
+    function hang() { hinge.rotation.y = -1.95 * swing * (1 - apart) }
+
+    var br = b.part('rotorbreakers', 'Rotor motor breakers (2)', 'pic', PH + 'On the left a Moeller PKZM0-4 with a turning handle, marked Q3.1, with a small contact block beside it. On the right a CNC GV2ME with a red stop and a black start button, marked 2.5 to 4 A. Which one feeds which motor is not marked. The wiring is simplified.',
+      'One for each motor. Each switches its motor off if it draws too much current or a wire shorts.', 'If one rotor stops, look here for a breaker that has tripped. Clear the jam before resetting it. The dial must match the current on the motor\u2019s nameplate. Mark which breaker feeds which rotor.')
+    var bq = br.piece(g, [-.5, .3, -3.7]), z0 = BZ - .012, wh = own(br, 'white', 0xdcdbd3), dk = own(br, 'dark', 0x26282c), MX = BX - .055, NX = BX + .058
+    box(bq, .22, .27, .006, own(br, 'zinc', 0x9aa1a2, .45, .5), BX, BY + .01, z0); box(bq, .24, .035, .012, br.mat('steelL'), BX, BY + .02, z0 - .01)
+    ;[[MX, wh], [NX, dk]].forEach(function (e, n) {
+      box(bq, .082, .15, .055, e[1], e[0], BY + .02, z0 - .044); box(bq, .09, .085, .04, wh, e[0], BY + .02, z0 - .09)
+      ;[-1, 1].forEach(function (k) { [-.026, 0, .026].forEach(function (d) { round(bq, .008, .004, n ? br.mat('steelL') : br.mat('black'), e[0] + d, BY + .02 + k * .058, z0 - .072, 10) }) })
+    })
+    box(bq, .018, .14, .07, wh, BX + .002, BY + .02, z0 - .05)
+    front(bq, br, 'moeller', .09, .085, MX, BY + .02, z0 - .1105, function (k, w, h) {
+      k.fillStyle = '#dcdbd3'; k.fillRect(0, 0, w, h); k.fillStyle = '#1f8a5a'; k.fillRect(8, 8, 130, 36); k.fillStyle = '#fff'; k.font = 'bold 26px Georgia'; k.fillText('MOELLER', 12, 35)
+      k.fillStyle = '#e8b21c'; k.fillRect(148, 8, 98, 50); k.fillStyle = '#222'; k.font = 'bold 36px Arial'; k.fillText('Q3.1', 158, 46); k.font = '20px Arial'; k.fillText('PKZM0-4', 12, 70)
+      k.fillStyle = '#e8a51c'; k.beginPath(); k.arc(40, 130, 26, 0, 7); k.fill(); k.fillStyle = '#222'; k.font = 'bold 22px Arial'; k.fillText('4', 34, 138) })
+    round(bq, .021, .016, dk, MX + .006, BY + .012, z0 - .118, 24); box(bq, .011, .046, .012, dk, MX + .006, BY + .006, z0 - .13)
+    front(bq, br, 'cnc', .09, .085, NX, BY + .02, z0 - .1105, function (k, w, h) {
+      k.fillStyle = '#dcdbd3'; k.fillRect(0, 0, w, h); k.fillStyle = '#c4242c'; k.font = 'bold 44px Arial'; k.fillText('CNC', 28, h - 14); k.fillStyle = '#333'; k.font = '17px Arial'; k.fillText('GV2ME  2.5-4A', 20, h - 60); k.fillText('STOP', 88, h - 88); k.fillText('START', 172, h - 88) })
+    box(bq, .02, .036, .012, own(br, 'stop', 0xc4242c), NX - .005, BY + .037, z0 - .115); box(bq, .02, .036, .012, dk, NX + .029, BY + .037, z0 - .115)
+    ;[['brown', 0x9a6a4a], ['pale', 0xc9bf9c], ['black2', 0x2a2b2e]].forEach(function (e, i) {
+      var d = (i - 1) * .026, m = own(br, e[0], e[1]), ty = BY + .095, by = BY - .055
+      wire(bq, m, .0045, [[MX + d, ty, z0 - .045], [MX + d, ty + .035 + i * .005, z0 - .05], [BX + d, ty + .055 + i * .004, z0 - .055 - i * .01], [NX + d, ty + .035 + i * .005, z0 - .05], [NX + d, ty, z0 - .045]])
+      ;[MX, NX].forEach(function (x, n) { wire(bq, m, .0045, [[x + d, by, z0 - .045], [x + d, by - .04, z0 - .06], [BX + (n ? 0 : -.08) + d * .4, by - .08, z0 - .08], [BX + (n ? 0 : -.08), BY - .185, z0 - .08]]) })
+    })
+    wire(bq, own(br, 'earth', 0xb9b536), .005, [[BX - .075, BY - .185, z0 - .075], [BX - .03, BY - .12, z0 - .07], [BX + .04, BY - .14, z0 - .1], [BX + .08, BY - .185, z0 - .078]])
+    ;[MX + .06, NX + .05].forEach(function (x, n) { wire(bq, own(br, 'redwire', 0xb3303a), .0035, [[x, BY - .05, z0 - .05], [x + .02, BY - .1, z0 - .08], [BX + .11, BY - .12 - n * .02, z0 - .13], [BX + .13, BY - .06 - n * .03, z0 - .2], [BX + .124, BY - .06 - n * .03, dz + .03], [BX + .149, BY - .06 - n * .03, dz + .003]]) })
+
+    var rc = b.part('rotorcables', 'Rotor motor cables', 'pic', PH + 'Two pale cables and a black one leave the bottom of the box, tied together, and drop to the low end of the hopper. The last cable to each motor and the way the supply gets to the box are simplified; only the start of the supply cable is drawn.',
+      'Carry power from the box to the two motors.', 'Urgent: in the photos the cover of one pale cable is stripped back near the caps and water, with its wires showing. There are also taped joints and red connectors low down beside the hopper. Lock out the power and have an electrician replace the damaged cable and lift the joints clear of the water.')
+    var rq = rc.piece(g, [-.9, -.5, -2.1]), pc = own(rc, 'pale', 0x857f69, .8), bk = rc.mat('black'), yb = BY - BH / 2 - .02
+    var tr1 = W(-.64, MH + .155, -.355), tl1 = W(-.64, MH, .26 + .25)
+    var lo = W(.25, .62, -.82), lo2 = W(-.35, .72, -.7)
+    wire(rq, bk, .012, [[BX, yb, BZ - .09], [BX - .02, yb - .12, -.84], [BX - .25, yb - .4, -.86], [lo[0], lo[1], lo[2]], [lo2[0], lo2[1], lo2[2]], W(-.75, .85, -.62), W(-.82, MH + .1, -.5), W(-.76, MH + .17, -.42), W(-.7, MH + .155, -.38)], 90)
+    wire(rq, pc, .013, [[BX - .08, yb, BZ - .09], [BX - .1, yb - .12, -.82], [BX - .3, yb - .4, -.83], [lo[0] - .02, lo[1] + .03, lo[2] + .03], [lo2[0], lo2[1] - .03, lo2[2] + .03], W(-.62, .74, -.4), W(-.72, .76, 0), W(-.78, .8, .4), W(-.8, MH - .06, .56), W(-.74, MH - .09, .47), W(-.7, MH - .09, .44)], 110)
+    wire(rq, pc, .013, [[BX + .08, yb, BZ - .09], [BX + .06, yb - .14, -.85], [BX - .14, yb - .36, -.9], [BX - .1, yb - .6, -.95], [BX + .1, yb - .9, -.98], [BX + .5, -H.depth + .03, -1.0], [BX + 1.3, -H.depth + .02, -1.05]], 70)
+    ;[[BX - .165, yb - .27], [BX - .3, yb - .46]].forEach(function (v) { var o = add(rq, new THREE.CylinderGeometry(.034, .034, .04, 12), bk, v[0], v[1], -.85); o.rotation.z = -.7 })
+
+    var trench = b.part('trench', 'Conveyor trench', 'pic', 'The open concrete trench behind the end wall, with the kerb round it. It runs back under the hopper, where the rotor motors hang (photos of 23 December 2026). Depth is estimated. The photos show loose bottles, caps and water lying in it.',
       'Gives the bottom end of the conveyor room below the floor.', 'Water after rain, and bottles or rubbish building up around the conveyor legs.')
-    var tr = trench.piece(g, [2.9, -.4, 0]), D = H.depth, TL = H.x1 - XW - .06, TM = (H.x1 + XW + .06) / 2
+    var tr = trench.piece(g, [4.2, -2.0, 0]), D = H.depth, XC = X0 - .5, TL = H.x1 - XC, TM = (H.x1 + XC) / 2, KL = H.x1 - XW - .06, KM = (H.x1 + XW + .06) / 2
+    box(tr, .1, D - .03, 2 * Z, trench.mat('conc'), XC - .05, -D / 2 - .015, 0)
     box(tr, TL, .08, 2 * Z, trench.mat('conc'), TM, -D - .04, 0)
     box(tr, .1, D, 2 * Z, trench.mat('conc'), H.x1 + .05, -D / 2, 0)
     ;[-1, 1].forEach(function (k) {
-      box(tr, TL, D, .1, trench.mat('conc'), TM, -D / 2, k * (Z + .05))
-      box(tr, TL + .3, .16, .24, trench.mat('conc'), TM + .1, .08, k * (Z + .13))
+      box(tr, TL, D - .03, .1, trench.mat('conc'), TM, -D / 2 - .015, k * (Z + .05))
+      box(tr, KL + .3, .16, .24, trench.mat('conc'), KM + .1, .08, k * (Z + .13))
     })
     box(tr, .24, .16, 2 * Z + .5, trench.mat('conc'), H.x1 + .13, .08, 0)
 
@@ -476,7 +585,7 @@
     var fence = b.part('fence', 'Pit fence', 'pic', 'Chain-link on pipe rails, standing on the kerb all round the trench. One panel looks like a gate, but I could not tell which way it opens, so it is not drawn.',
       'Keeps people out of the trench and away from the conveyor.', 'Mesh whole, posts firm, and the gate shut before the line starts.')
     fence.mats.cage = cageMat(7, 2)
-    var fg = fence.piece(g, [2.9, 1.3, 0]), FH = 1.0, FY = .16 + FH / 2, FZ = Z + .13, FX = H.x1 + .13, FL = FX - XW
+    var fg = fence.piece(g, [4.2, .6, 0]), FH = 1.0, FY = .16 + FH / 2, FZ = Z + .13, FX = H.x1 + .13, FL = FX - XW
     function pane(len, x, z, turn) { var o = add(fg, new THREE.PlaneGeometry(len, FH), fence.mats.cage, x, FY, z); if (turn) o.rotation.y = Math.PI / 2 }
     ;[-1, 1].forEach(function (k) {
       pane(FL, XW + FL / 2, k * FZ)
@@ -504,15 +613,15 @@
     add(eg, new THREE.TubeGeometry(tail, 16, .011, 8, false), es.mat('black'), 0, 0, 0)
 
     /* --- loose bottles in the pit, for the simulation. They come off the pile, slide down the plates, are stirred
-       by the rotor fingers, drop between the rotors onto the pan and slide to the foot of the conveyor. */
+       by the rotor fingers, and drop between the rotors onto the belt of the conveyor. */
     var BR = .05, FR = .21, RZ0 = .26, turn = 0
     /* height and slope of a plate made of straight runs: [distance, height], from the outside in */
     function along(pts, v) {
       for (var i = 1; i < pts.length; i++) if (v <= pts[i][0]) { var a = pts[i - 1], c = pts[i], m = (c[1] - a[1]) / (c[0] - a[0]); return [v <= a[0] ? a[1] : a[1] + (v - a[0]) * m, v <= a[0] ? 0 : m] }
       return [-9, 0]
     }
-    var endWay = [[X0, 0], [SX, SY], [TX, TY]], sideWay = [[-Z, 0], [-SZ, SY], [-LZ, SY - .06], [-TZ, TY]]
-    function panY(x) { return TY - .1 + (x - TX + .1) / (XW + .4 - TX) * (-1.62 - TY + .1) + BR }
+    var endWay = [[X0, 0], [SX, SY], [TX, edge(TX)]]
+    function sideWay(x) { return [[-Z, 0], [-SZ, SY], [-LZ, SY - .06], [-TZ, edge(x)]] }
     function dropIn(p) {
       p.x = X0 - .1 - Math.random() * .3; p.y = .35 + Math.random() * .55; p.z = (Math.random() - .5) * 2.1
       p.vx = .9 + Math.random() * 1.5; p.vy = .3 + Math.random() * .7; p.vz = -p.z * .3
@@ -520,17 +629,16 @@
       p.tum = Math.random() * 6; p.w = (Math.random() < .5 ? -1 : 1) * (4 + Math.random() * 5); p.tz = (Math.random() - .5) * .55
     }
     function fall(p, h, run) {
-      if (p.low) { /* on the pan: the rotors keep it moving to the conveyor */
-        p.vy -= 9.8 * h; p.y += p.vy * h
-        var py = panY(p.x); if (p.y < py) { p.y = py; p.vy = 0 }
-        if (run) { p.x += .9 * h; p.z += (p.tz - p.z) * Math.min(1, 3 * h); p.tum += p.w * .3 * h }
-        if (p.x > XW + .15) p.out = true
+      if (p.low) { /* through the rotors: drop onto the belt, which carries it off when it runs */
+        p.vy -= 9.8 * h; p.y += p.vy * h; p.z += (p.tz - p.z) * Math.min(1, 5 * h); p.x = Math.min(p.x, XW - .1)
+        var py = lineY(p.x, .02 + BR); if (p.y < py) { p.y = py; p.vy = 0; if (run) p.out = true }
         return
       }
+      var RY = lineY(p.x, RH), TY = edge(p.x)
       p.vy -= 9.8 * h; p.x += p.vx * h; p.y += p.vy * h; p.z += p.vz * h
       if (p.x > XW - .12) { p.x = XW - .12; p.vx = -Math.abs(p.vx) * .3 }
       if (p.y < TY + BR + .02) { p.z = Math.max(-TZ + BR, Math.min(TZ - BR, p.z)); p.x = Math.max(TX + BR, p.x) } else {
-        var e = along(endWay, p.x), s = along(sideWay, -Math.abs(p.z)), byEnd = e[0] > s[0], top = byEnd ? e : s
+        var e = along(endWay, p.x), s = along(sideWay(p.x), -Math.abs(p.z)), byEnd = e[0] > s[0], top = byEnd ? e : s
         if (p.y < top[0] + BR) {
           var nx = byEnd ? -top[1] : 0, nz = byEnd ? 0 : top[1] * (p.z < 0 ? -1 : 1), nl = Math.sqrt(1 + nx * nx + nz * nz)
           nx /= nl; nz /= nl
@@ -544,7 +652,7 @@
         if (run) p.hold -= h
         /* the bar through each shaft, seen end on: find the nearest point on it and push the bottle off */
         for (var k = -1; k < 2; k += 2) {
-          var bz = Math.cos(turn), by = k * Math.sin(turn), dz = p.z - k * RZ0, dy = p.y - RY
+          var bz = Math.cos(turn), by = k * Math.sin(turn), dz = p.z - k * RZ0, dy = (p.y - RY) * CA
           var t = Math.max(-FR, Math.min(FR, dz * bz + dy * by)), ox = dz - bz * t, oy = dy - by * t, d = Math.sqrt(ox * ox + oy * oy), min = BR + .015
           if (d < min) {
             if (d < .001) { ox = 0; oy = d = .001 }
@@ -574,7 +682,9 @@
       }
     }
 
-    return { parts: b.parts,
+    return { parts: b.parts, pose: function (e) { apart = e; hang() },
+      /* rotor control box door. v: 0 shut, 1 open */
+      door: function (v) { swing = v; hang() },
       /* the button in the whole line, where its cable starts, and the button going in when pressed */
       stop: { g: eg, top: [EX - .07, EY + .55, EZ + .08], press: function (on) { knob.position.z = on ? -.02 : 0 } }, dropIn: dropIn, bottles: bottles,
       /* both turn inwards at the top, so the fingers draw bottles down between them */
@@ -659,26 +769,35 @@
       var x = rings[n], q = p.piece(g, [n ? .35 : -.35, .75, k * .75]), cast = own(p, 'cast', 0x6f7478)
       rod(q, WR, .15, own(p, 'pu', TYRE), x, WY, k * RZ, 28)
       rod(q, WR - .03, .156, p.mat('steelL'), x, WY, k * RZ, 24)
-      rod(q, .024, .56, p.mat('chrome'), x, WY, k * RZ, 12)
-      /* a flange bearing on the outside of each holder plate */
-      ;[-1, 1].forEach(function (f) {
-        box(q, .025, .2, .11, cast, x + f * .213, WY, k * RZ)
-        rod(q, .055, .05, cast, x + f * .235, WY, k * RZ, 20)
-        ;[-.078, .078].forEach(function (dy) { rod(q, .013, .03, p.mat('steelL'), x + f * .235, WY + dy, k * RZ, 6) })
-      })
+      rod(q, .03, .33, p.mat('chrome'), x, WY, k * RZ, 18); rod(q, .022, .39, p.mat('chrome'), x, WY, k * RZ, 18)
     }
-    var drive = b.part('drivewheels', 'Drive wheel', 'con', 'Confirmed on site: the motor turns only the wheel beside it, at the feed end on the left-hand side (the side of the mesh screens). The wheel itself is hidden in the photos, so its size is assumed.',
+    /* Cast bearing with two bolts, from the close-up photo of 23 Dec 2026. It stands on the plate at z = 0 and faces +z; its two bolts are above and below. */
+    function flangeBearing(q, p) {
+      var c = p.mats.cast || own(p, 'cast', 0x5f6f6c), st = p.mat('steelL'), dk = p.mat('black'), sh = new THREE.Shape(), a, n
+      /* oval base: a big circle in the middle and a small one round each bolt, joined by straight edges */
+      var r0 = .058, r1 = .024, d = .088, t = Math.asin((r0 - r1) / d)
+      sh.absarc(0, d, r1, t, Math.PI - t, false); sh.absarc(0, 0, r0, Math.PI - t, Math.PI + t, false); sh.absarc(0, -d, r1, Math.PI + t, -t, false); sh.absarc(0, 0, r0, -t, t, false); sh.closePath()
+      add(q, new THREE.ExtrudeGeometry(sh, { depth: .02, bevelEnabled: true, bevelSize: .003, bevelThickness: .003, bevelSegments: 1, curveSegments: 14 }), c, 0, 0, .002)
+      /* raised ring, open in the middle, with the inner race and shaft showing */
+      var ring = new THREE.Shape(), hole = new THREE.Path(); ring.absarc(0, 0, .056, 0, Math.PI * 2, false); hole.absarc(0, 0, .044, 0, Math.PI * 2, true); ring.holes.push(hole)
+      add(q, new THREE.ExtrudeGeometry(ring, { depth: .034, bevelEnabled: false, curveSegments: 24 }), c, 0, 0, .022)
+      round(q, .044, .012, dk, 0, 0, .034, 28); round(q, .037, .03, st, 0, 0, .038, 28); round(q, .0302, .058, dk, 0, 0, .0265, 28) /* the bore: dark until the shaft is in it */
+      ;[-d, d].forEach(function (y) { round(q, .018, .004, st, 0, y, .026, 18); round(q, .015, .016, st, 0, y, .035, 6); round(q, .008, .012, st, 0, y, .047, 12) })
+      /* grease nipple on the side of the ring */
+      var g1 = add(q, new THREE.CylinderGeometry(.005, .007, .02, 10), own(p, 'brass', 0xb08a3c), .062, .012, .036); g1.rotation.z = -Math.PI / 2
+    }
+    var drive = b.part('drivewheels', 'Drive wheel', 'con', 'Confirmed on site: the motor turns only the wheel beside it, at the feed end on the left-hand side (the side of the mesh screens). The wheel itself is hidden in the photos, so its size is assumed. Its shaft turns in a bearing on each side of the wheel.',
       'Presses on the bright band and turns the drum by friction. It is the only driven wheel; the other three turn freely.', 'Worn, split or glazed polyurethane, and the wheel slipping while the motor runs. If it slips, the drum stops even though the motor is running.')
     wheel(drive, 0, -1)
 
-    var carry = b.part('supportwheels', 'Support wheels', 'pic', 'The bearings of the left-hand one at the outlet show in the video of 22 December 2026, one each side of its holder. The two on the right-hand side are hidden; one at each end is assumed. Worn right-hand polyurethane wheels were replaced in November 2025 (work order 1049).',
-      'Carry the weight of the drum with the drive wheel, one near each corner.', 'Worn or split polyurethane, flat spots, noisy bearings, loose bearing bolts and missing grease.')
+    var carry = b.part('supportwheels', 'Support wheels', 'pic', 'Site photos of 23 December 2026 show one between its two holder plates. Confirmed on site: each has a bearing on both sides. The model has three, plus the drive wheel. Worn right-hand polyurethane wheels were replaced in November 2025 (work order 1049).',
+      'Carry the weight of the drum with the drive wheel, one near each corner.', 'Worn or split polyurethane, flat spots, and wheels that do not turn with the drum.')
     wheel(carry, 1, -1); wheel(carry, 0, 1); wheel(carry, 1, 1)
 
     /* the guide wheel lies flat against the drum, between the two rims, on a post with a Y-shaped head */
-    var guide = b.part('guidewheels', 'Guide wheel', 'pic', 'Site video of 22 December 2026. There is one, at the outlet end on the left-hand side (the side of the mesh screens). Part number 1000. A worn one was replaced on 28 April 2026 (work order 1134).',
-      'Runs between the two rims on the drum and stops the drum sliding endways. It does not carry weight.',
-      'Worn edge, wobble, noise, loose bearing bolts, and rims worn sharp where it touches. New wheels needed extra holes drilled to fit the holder, so check that before fitting.')
+    var guide = b.part('guidewheels', 'Guide wheel', 'pic', 'Site video of 22 December and photo of 23 December 2026. There is one, at the outlet end on the left-hand side (the side of the mesh screens). Part number 1000. A worn one was replaced on 28 April 2026 (work order 1134).',
+      'Runs between the two rims on the drum and stops the drum sliding endways. It does not carry weight, and it has a bearing on one side only.',
+      'Worn edge, wobble, noise, and rims worn sharp where it touches. New wheels needed extra holes drilled to fit the holder, so check that before fitting.')
     var gq = guide.piece(g, [.75, .35, -2.0], [rings[1], Y - .15, -RR - .16]), GX = rings[1], GY = Y - .15, GZ = -(RR + .1), gb = guide.mat('blue'), gc = own(guide, 'cast', 0x6f7478)
     round(gq, .12, .05, own(guide, 'pu', TYRE), GX, GY, -(RR + .037), 36)
     round(gq, .108, .056, guide.mat('steelL'), GX, GY, -(RR + .037), 32)
@@ -690,21 +809,33 @@
       box(gq, .012, .14, .035, gb, GX + f * .091, GY - .097, GZ - .03).rotation.z = -f * .63
       box(gq, .012, .13, .035, gb, GX + f * .047, GY - .215, GZ - .03)
     })
-    plate(gq, [[-.12, 0], [-.105, .022], [0, .068], [.105, .022], [.12, 0], [.105, -.022], [0, -.068], [-.105, -.022]].map(function (v) { return [GX + v[0], GY + v[1]] }), .022, gc, GZ - .027)
-    round(gq, .058, .03, gc, GX, GY, GZ - .045, 28); round(gq, .042, .036, guide.mat('steelL'), GX, GY, GZ - .046, 24)
-    ;[-.095, .095].forEach(function (dx) { round(gq, .014, .03, guide.mat('steelL'), GX + dx, GY, GZ - .045, 6) })
+    round(gq, .022, .09, guide.mat('chrome'), GX, GY, GZ - .035, 16)
 
-    var hold = b.part('holders', 'Wheel holders', 'pic', 'Two blue plates at each corner with the wheel between them, and a short post beside it. At the outlet on the left-hand side the taller post of the guide wheel stands there instead.',
-      'Hold the wheel shafts at the right height and distance from the drum.', 'Loose bolts, cracked plates, and wheels that no longer line up with the band.')
+    /* --- bearings: both sides of the four wheels that carry the drum, one side of the guide wheel */
+    var PLX = .1, PT2 = .014 /* holder plates: distance from the wheel's middle, and thickness */
+    var brg = b.part('wheelbearings', 'Wheel bearings (9)', 'con', 'Site photos of 23 December 2026, and confirmed on site: every wheel that carries the drum has a bearing on both sides, and the guide wheel has one, on the outside only. Each is a cast housing with two bolts and a grease nipple. Size is estimated; the maker and number cannot be read.',
+      'Let the wheels turn freely. The two on each carrying wheel are bolted to the outside of its holder plates; the one on the guide wheel is bolted to the head of its post.',
+      'Grease them at each service and wipe the nipple first. Dirt is packed round the shafts in the photos and no end covers show, so look for grit getting in. Listen for grinding, feel for heat with the drum stopped and locked out, and check both bolts are tight.')
+    ;[1, 0].forEach(function (n) { [-1, 1].forEach(function (k) { [-1, 1].forEach(function (f) { /* outlet first: the label points at the first one, clear of the motor */
+      var x = rings[n], q = brg.piece(g, [(n ? .35 : -.35) + f * .3, .75, k * .75]), out = new THREE.Group(), tip = new THREE.Group()
+      out.position.set(x + f * (PLX + PT2 / 2), WY, k * RZ); out.rotation.y = f * Math.PI / 2; tip.rotation.z = f * k * .5; q.add(out); out.add(tip); flangeBearing(tip, brg)
+    }) }) })
+    var gbq = brg.piece(g, [.75, .35, -2.45]), gbo = new THREE.Group(), gbt = new THREE.Group()
+    gbo.position.set(GX, GY, GZ - .016); gbo.rotation.y = Math.PI; gbt.rotation.z = Math.PI / 2; gbq.add(gbo); gbo.add(gbt); flangeBearing(gbt, brg)
+
+    var hold = b.part('holders', 'Wheel holders', 'pic', 'Site photos of 23 December 2026. A square post at each corner with a large blue plate bolted to each side of it, on round spacers. The plates reach in under the drum and the wheel turns between them. At the outlet on the left-hand side the post is the taller one that also carries the guide wheel.',
+      'Hold the wheel bearings at the right height and distance from the drum.', 'Loose bolts, cracked plates or welds at the foot of the post, and wheels that no longer line up with the band. Clear the rubbish that packs in under the plates.')
     ;[-1, 1].forEach(function (k) {
       rings.forEach(function (x, n) {
-        var hg = hold.piece(frameG, [n ? .35 : -.35, .3, k * 1.15]), post = !(n && k < 0)
-        if (post) box(hg, .14, .72, .03, hold.mat('blue'), x, RT + .36, k * (RZ + .2))
+        var hg = hold.piece(frameG, [n ? .35 : -.35, .3, k * 1.15]), post = !(n && k < 0), hb = hold.mat('blue'), st = hold.mat('steelL')
+        if (post) { box(hg, .13, .74, .11, hb, x, RT + .38, k * (RZ + .2)); box(hg, .36, .016, .2, hb, x, RT + .012, k * (RZ + .16)); [-.15, .15].forEach(function (d) { add(hg, new THREE.CylinderGeometry(.017, .017, .02, 6), st, x + d, RT + .03, k * (RZ + .2)) }) }
+        var sh = new THREE.Shape(); [[1.225, .03], [1.225, .7], [1.19, .74], [1.13, .62], [1, .41], [.86, .22], [.72, .1], [.72, .03]].forEach(function (v, i) { i ? sh.lineTo(-k * v[0], v[1]) : sh.moveTo(-k * v[0], v[1]) }); sh.closePath()
+        var geo = new THREE.ExtrudeGeometry(sh, { depth: PT2, bevelEnabled: false })
         ;[-1, 1].forEach(function (f) {
-          if (post) box(hg, .02, .72, .1, hold.mat('blue'), x + f * .07, RT + .36, k * (RZ + .16))
-          box(hg, .02, .34, .3, hold.mat('blue'), x + f * .19, RT + .17, k * (RZ - .01))
+          add(hg, geo, hb, x + f * PLX - PT2 / 2, RT, 0).rotation.y = Math.PI / 2
+          ;[.15, .58].forEach(function (y) { rod(hg, .035, PLX - .065, hb, x + f * (PLX + .065) / 2, RT + y, k * 1.19, 20); rod(hg, .019, .018, st, x + f * (PLX + .016), RT + y, k * 1.19, 6) })
+          ;[.88, .77].forEach(function (z) { rod(hg, .014, .014, st, x + f * (PLX + .013), RT + .065, k * z, 6) })
         })
-        box(hg, .42, .02, .34, hold.mat('blue'), x, RT + .01, k * (RZ - .01))
       })
     })
 
@@ -714,7 +845,7 @@
     tilt.position.set(rings[0] - .4, WY, -RZ); tilt.rotation.set(-.2, 0, .5); turn.rotation.y = Math.PI / 2; turn.scale.setScalar(.9)
     mq.add(tilt); tilt.add(turn)
     gearedMotor(mot, turn, mot, turn, 0)
-    rod(mq, .03, .16, mot.mat('chrome'), rings[0] - .28, WY, -RZ, 14)
+    rod(mq, .03, .2, mot.mat('chrome'), rings[0] - .27, WY, -RZ, 14)
 
     /* --- guards and hopper */
     var GX0 = PX - .06, GX1 = X1 - END + .06
@@ -933,7 +1064,7 @@
       box(c, .24, .03, .03, covers.mat('black'), x - .02, Y - .4, z - k * .02)
     })
 
-    var legs = b.part('legs', 'Legs and mounting plates', 'pic', 'Blue legs with a bolted plate at the top, and a dark brace at the trommel end. Boxes hide most of them, so the number and spacing are assumed.',
+    var legs = b.part('legs', 'Legs and mounting plates', 'pic', 'Blue legs with a bolted plate at the top, and a dark brace at the trommel end. Boxes hide most of them, so the number and spacing are assumed. The pair by the hopper conveyor shows clearly in the photos of 23 December: two cross beams and a slanting brace, with the electrical panel hung on it.',
       'Hold the belt level at working height.', 'Loose floor bolts, forklift damage and rust at the feet.')
     var lg = legs.piece(g, [0, -1.7, 0], [B.x0 + 1.5, .5, -w / 2 - .1]), LH = Y - .32, lz = w / 2 + .07
     ;[1.5, 3.9, 6.3, 8.7].forEach(function (d, n) {
@@ -948,7 +1079,10 @@
         ;[[-.17, .2], [0, .2], [.17, .2], [-.17, .07], [.17, .07]].forEach(function (v) { round(lg, .022, .03, legs.mat('steelL'), x + v[0], LH + v[1], k * (w / 2 + .17), 6) })
         if (!n) box(lg, 1.0, .05, .04, legs.mat('steel'), x - .42, LH - .3, k * lz).rotation.z = -.62
       })
-      box(lg, .08, .08, 2 * lz, legs.mat('blue'), x, .3, 0)
+      if (n < 3) { box(lg, .08, .08, 2 * lz, legs.mat('blue'), x, .3, 0); return }
+      /* the pair that carries the electrical panel, from the photos of 23 Dec */
+      ;[.53, .12].forEach(function (y) { box(lg, .08, .08, 2 * lz, legs.mat('steel'), x, y, 0) })
+      box(lg, .05, .07, .62, legs.mat('steel'), x + .06, .37, -.16).rotation.x = .45
     })
 
     return { parts: b.parts, conveyor: conv }
@@ -1163,59 +1297,261 @@
   }
 
   /* ---------- electrical panel and button box, under and on the picking belt near the hopper conveyor ----------
-     B is the picking belt. Both are on the boxes side (z > 0). The cabinet opens towards the trommel (x-). */
+     B is the picking belt. Both are on the boxes side (z > 0). The cabinet hangs on the trommel side of the last pair
+     of legs and opens towards the trommel (x-), from the user's photos of 23 Dec 2026.
+     Inside, parts are placed by u (from the left), v (from the top) and d (out from the mounting plate), as you see
+     them with the door open. The line is mirrored at the end of sorting-line.html, so lettering is drawn backwards here. */
   function electrics(g, B, mat, shells) {
     var b = sectionBuilder(mat, shells), i, SIDES = [-1, 1]
-    var LX = B.x0 + 8.7, X1 = LX - .3, X0 = X1 - .3, Z1 = .44, Z0 = Z1 - .5, Y0 = .06, Y1 = .74, YM = (Y0 + Y1) / 2, XM = (X0 + X1) / 2, ZM = (Z0 + Z1) / 2, t = .012
+    var LX = B.x0 + 8.7, X1 = LX - .13, X0 = X1 - .25, Z1 = .56, Z0 = Z1 - .49, Y0 = .13, Y1 = .81, YM = (Y0 + Y1) / 2, XM = (X0 + X1) / 2, ZM = (Z0 + Z1) / 2, t = .012
+    var H = Y1 - Y0, W = Z1 - Z0, D = X1 - X0, PX = X1 - .03, PT = Y1 - .03, PL = Z1 - .02, inside = []
+    var PHOTO = 'Site photos of 23 December 2026, taken with the door open. '
+    function at(u, v, d) { return new THREE.Vector3(PX - d, PT - v, PL - u) }
+    function bx(q, du, dv, dd, m, u, v, d) { return box(q, dd, dv, du, m, PX - d - dd / 2, PT - v, PL - u) }
+    function tube(q, pts, r, m, seg) { return add(q, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), seg || 24, r, 6, false), m, 0, 0, 0) }
+    function wire(q, r, m, list) { return tube(q, list.map(function (n) { return at(n[0], n[1], n[2]) }), r, m, 20) }
+    function V(x, y, z) { return new THREE.Vector3(x, y, z) }
+    /* a printed face: pw x ph picture, du wide and dv high */
+    function face(q, p, key, pw, ph, draw, du, dv, u, v, d, bright) {
+      var m = p.mats[key]
+      if (!m) {
+        var c = document.createElement('canvas'), k; c.width = pw; c.height = ph; k = c.getContext('2d')
+        k.translate(pw, 0); k.scale(-1, 1); draw(k)
+        var tx = new THREE.CanvasTexture(c); tx.anisotropy = 4
+        m = p.mats[key] = bright ? new THREE.MeshBasicMaterial({ map: tx }) : new THREE.MeshStandardMaterial({ map: tx, roughness: .6, metalness: 0 })
+      }
+      var o = add(q, new THREE.PlaneGeometry(du, dv), m, PX - d - .0012, PT - v, PL - u); o.rotation.y = -Math.PI / 2
+      return o
+    }
+    function inner(p, off, mark) { var q = p.piece(g, off, [mark.x, mark.y, mark.z]); inside.push(q); return q }
 
-    var cab = b.part('cabinet', 'Panel cabinet', 'pic', 'Pale grey steel cabinet standing under the picking belt, beside the last leg before the hopper conveyor. The panel was checked and its breakers reset in October 2026 (work order 1267).',
-      'Holds the breakers and motor starters for the sorting line and keeps water, dust and hands out.',
-      'Door shut and locked, no water or bottles around it, and cable entries sealed. Only an electrician should work inside.')
-    var cm = own(cab, 'paint', 0xb4b1a9), cg = cab.piece(g, [0, 0, 0], [XM, .2, Z1])
-    box(cg, t, Y1 - Y0, Z1 - Z0, cm, X1, YM, ZM)
-    ;[Z0, Z1].forEach(function (z) { box(cg, X1 - X0, Y1 - Y0, t, cm, XM, YM, z) })
-    ;[Y0, Y1].forEach(function (y) { box(cg, X1 - X0, t, Z1 - Z0 + t, cm, XM, y, ZM) })
-    ;[Z0 + .02, Z1 - .02].forEach(function (z) { box(cg, t, Y1 - Y0, .04, cm, X0, YM, z) })
+    var cab = b.part('cabinet', 'Panel cabinet', 'pic', 'Site photos of 23 December 2026. It hangs on two rails across the last pair of legs, clear of the floor. The panel was checked and its breakers reset in October 2026 (work order 1267).',
+      'Holds the breakers, motor starters and speed drive for the sorting line and keeps water, dust and hands out.',
+      'Door shut and locked, and cable entries in the bottom sealed. The photos show dirt and rust in the bottom corners, so look for where water gets in. Only an electrician should work inside.')
+    var cm = own(cab, 'paint', 0xc9c6bd), cg = cab.piece(g, [0, 0, 0], [XM, Y0 + .1, Z1])
+    box(cg, t, H, W, cm, X1, YM, ZM)
+    ;[Z0, Z1].forEach(function (z) { box(cg, D, H, t, cm, XM, YM, z) })
+    ;[Y0, Y1].forEach(function (y) { box(cg, D, t, W + t, cm, XM, y, ZM) })
+    ;[Z0 + .015, Z1 - .015].forEach(function (z) { box(cg, t, H, .03, cm, X0, YM, z) })
+    ;[Y0 + .012, Y1 - .012].forEach(function (y) { box(cg, t, .024, W, cm, X0, y, ZM) })
     outline(cg)
-    SIDES.forEach(function (k) { box(cg, X1 - X0, .05, .05, cab.mat('steel'), XM, .03, ZM + k * .2) })
 
-    var door = b.part('door', 'Panel door', 'pic', 'Two locks on the edge. It is standing open in the video while the red light on the cabinet is lit, so it is drawn open here.',
+    var door = b.part('door', 'Panel door', 'pic', 'Hinged on the pickers\u2019 side, with two locks on the other edge. It is shut in the photo of 23 December. In the video of 22 December it stood open with the power light lit.',
       'Closes the cabinet.', 'Closed, both locks turned, and a clean unbroken seal. A door left open lets in dirt and water and leaves live parts within reach.')
-    var hinge = new THREE.Group(), dg = door.piece(g, [-.62, -.02, .3])
-    hinge.position.set(X0 - .012, YM, Z1); hinge.rotation.y = 1.1; dg.add(hinge)
-    var dm = own(door, 'paint', 0xbbb8b1), DW = Z1 - Z0
-    box(hinge, .018, Y1 - Y0, DW, dm, -.009, 0, -DW / 2)
-    SIDES.forEach(function (k) { box(hinge, .02, .02, DW - .04, dm, .008, k * ((Y1 - Y0) / 2 - .02), -DW / 2); rod(hinge, .013, .012, door.mat('black'), -.021, k * .2, -DW + .05, 16) })
-    box(hinge, .02, Y1 - Y0 - .04, .02, dm, .008, 0, -DW + .02)
-    outline(hinge)
+    var dg = door.piece(g, [-.1, 0, 1.12], [X0 - .02, YM, ZM]), dm = own(door, 'paint', 0xd2cfc6)
+    box(dg, .02, H + .01, W + .012, dm, X0 - .018, YM, ZM)
+    ;[.2, -.22].forEach(function (y) { rod(dg, .017, .006, door.mat('steelL'), X0 - .03, YM + y, Z0 + .055, 20); rod(dg, .013, .012, door.mat('black'), X0 - .031, YM + y, Z0 + .055, 20) })
+    ;[.21, -.21].forEach(function (y) { box(dg, .035, .045, .012, dm, X0 - .005, YM + y, Z1 + .012) })
+    outline(dg)
+    /* the door hangs from a pivot on its hinge line, so it can swing open in the whole line */
+    var hinge = new THREE.Group(), leaf = new THREE.Group(), swing = 0, apart = 0
+    dg.children.slice().forEach(function (o) { leaf.add(o) })
+    hinge.position.set(X0 - .024, 0, Z1 + .012); leaf.position.copy(hinge.position).negate(); hinge.add(leaf); dg.add(hinge)
+    function hang() {
+      hinge.rotation.y = 1.95 * swing * (1 - apart)
+      inside.forEach(function (q) { q.visible = apart > 0 || swing > 0 }) /* behind the shut door, nothing inside needs drawing */
+    }
 
-    var gear = b.part('gear', 'Breakers and motor starters', 'rec', 'The records mention breakers being reset (8 September and October 2026) and an overload relay (March 2026). The inside does not show in the video, so the number and layout are assumed.',
-      'Breakers cut the power on a fault. Starters switch each motor on and off, and trip it when it draws too much current.',
-      'For the electrician: tripped breakers, loose or burnt wires, and overload settings. A breaker that trips again means a jam or a fault, so find it before resetting.')
-    var ig = gear.piece(g, [-.8, .1, -.45]), IX = X1 - .02, blk = own(gear, 'dark', 0x2b2f34), wht = own(gear, 'white', 0xe8e8e4), blu = own(gear, 'blue', 0x3f6fb5), plate = own(gear, 'plate', 0xb9bdc0, .5, .4)
-    box(ig, .01, Y1 - Y0 - .08, DW - .08, plate, IX, YM, ZM)
-    ;[.6, .36].forEach(function (y) { box(ig, .012, .03, DW - .12, gear.mat('steelL'), IX - .012, y, ZM) })
-    for (i = 0; i < 6; i++) { var bz = Z0 + .1 + i * .06; box(ig, .06, .1, .05, wht, IX - .045, .6, bz); box(ig, .02, .025, .02, blu, IX - .083, .605, bz) }
-    for (i = 0; i < 5; i++) { var sz = Z0 + .09 + i * .08; box(ig, .08, .09, .065, blk, IX - .055, .38, sz); box(ig, .065, .06, .06, wht, IX - .048, .3, sz); add(ig, new THREE.SphereGeometry(.008, 8, 8), gear.mat('rail'), IX - .084, .3, sz) }
-    ;[.5, .2].forEach(function (y) { box(ig, .045, .04, DW - .1, plate, IX - .025, y, ZM) })
-
-    var sw = b.part('mainswitch', 'Main switch', 'pic', 'Red handle on a yellow plate, on the side of the cabinet facing the pickers\u2019 step. A conveyor isolator was replaced in 2026; the record does not say whether it was this one.',
-      'Turns the power to the whole panel on and off.', 'Turns firmly, handle not loose or cracked. Switch it off and lock it before anyone clears a jam or reaches into the line.')
-    var sg = sw.piece(g, [.06, .16, .42]), SX = XM + .02, SY = .59, yel = own(sw, 'yellow', 0xf2c200), red = own(sw, 'red', 0xb3201c)
+    var sw = b.part('mainswitch', 'Main switch', 'pic', 'Red handle on a yellow plate, on the side of the cabinet facing the pickers\u2019 step (video of 22 December). The photos show the blue switch body behind it, fed by one thick black cable. A conveyor isolator was replaced in 2026; the record does not say whether it was this one.',
+      'Turns the power to the whole panel on and off.', 'Turns firmly, handle not loose or cracked, terminals tight with no burn marks. Switch it off and lock it before anyone clears a jam or reaches into the line. The cable coming into the switch stays live.')
+    var SX = XM + .01, SY = PT - .11, sg = sw.piece(g, [0, .04, .22], [SX, SY, Z1 + .03]), yel = own(sw, 'yellow', 0xf2c200), red = own(sw, 'red', 0xb3201c), sb = own(sw, 'body', 0x27407a)
     box(sg, .085, .085, .012, yel, SX, SY, Z1 + .012)
     round(sg, .034, .022, red, SX, SY, Z1 + .028, 24)
     box(sg, .072, .024, .026, red, SX, SY, Z1 + .05).rotation.z = .5
+    box(sg, .1, .1, .012, sw.mat('black'), SX, SY, Z1 - .014)
+    round(sg, .042, .05, sb, SX, SY, Z1 - .044, 24)
+    ;[-.02, .02].forEach(function (d) { SIDES.forEach(function (e) { round(sg, .007, .006, sw.mat('steelL'), SX + d, SY + e * .022, Z1 - .071, 8) }) })
 
     var pl = b.part('powerlight', 'Power light', 'pic', 'Round red light under the main switch. It goes out when the switch is turned off in the video.',
       'Lit when the panel has power.', 'Lit with the main switch on. Never treat a dark light as proof that the power is off: the bulb may have failed, so it must be tested.')
-    var pg = pl.piece(g, [.06, -.02, .42]), glow = pl.mats.glow = new THREE.MeshBasicMaterial({ color: 0xff2a20 })
-    round(pg, .021, .014, pl.mat('steelL'), SX, SY - .1, Z1 + .012, 20)
-    var lamp = add(pg, new THREE.SphereGeometry(.0155, 16, 12), glow, SX, SY - .1, Z1 + .018); lamp.scale.z = .7
+    var LY = PT - .225, pg = pl.piece(g, [0, -.06, .22], [SX, LY, Z1 + .02]), glow = pl.mats.glow = new THREE.MeshBasicMaterial({ color: 0xff2a20 })
+    round(pg, .021, .014, pl.mat('steelL'), SX, LY, Z1 + .012, 20)
+    var lamp = add(pg, new THREE.SphereGeometry(.0155, 16, 12), glow, SX, LY, Z1 + .018); lamp.scale.z = .7
+    round(pg, .014, .045, pl.mat('black'), SX, LY, Z1 - .03, 16)
+
+    /* ---------- inside ---------- */
+    var bp = b.part('plate', 'Mounting plate', 'pic', PHOTO + 'A galvanised plate at the back, with metal rails that the breakers and starters clip onto.',
+      'Carries everything inside the cabinet and bonds it to earth.', 'Fixing nuts in the corners tight, green earth wires firmly attached, and no rust.')
+    var PW = W - .04, PH = H - .06, zinc = own(bp, 'zinc', 0xa9b0b3, .45, .35), bg = inner(bp, [-.5, 0, -.36], at(PW - .03, PH - .06, .01))
+    bx(bg, PW, PH, .005, zinc, PW / 2, PH / 2, -.005)
+    ;[[.215, .115, .36], [.215, .24, .37]].forEach(function (q) { bx(bg, q[2], .024, .01, bp.mat('steelL'), q[0], q[1], 0) })
+    bx(bg, .024, .19, .01, bp.mat('steelL'), .29, .47, 0)
+    ;[[.02, .02], [PW - .02, .02], [.02, PH - .02], [PW - .02, PH - .02]].forEach(function (q) { rod(bg, .009, .014, bp.mat('steelL'), PX - .007, PT - q[1], PL - q[0], 6) })
+    ;[.02, .2].forEach(function (u) { bx(bg, .018, .03, .012, bp.mat('steelL'), u, .385, 0) })
+    outline(bg)
+
+    /* breakers: n poles side by side, with the bar that joins the levers */
+    var POLE = .027
+    function breaker(q, p, n, u, v, rating) {
+      var w = n * POLE - .0015, m = own(p, 'white', 0xe4e3de), bl = own(p, 'lever', 0x2f62ad), c = u + n * POLE / 2, k
+      bx(q, w, .105, .035, m, c, v, .01)
+      bx(q, w, .056, .014, m, c, v, .045)
+      bx(q, w - .006, .012, .012, bl, c, v + .006, .059)
+      for (k = 0; k < n; k++) {
+        var x = u + (k + .5) * POLE
+        bx(q, .013, .018, .01, bl, x, v + .017, .057)
+        SIDES.forEach(function (e) { rod(q, .0055, .004, p.mat('steelL'), PX - .046, PT - v - e * .04, PL - x, 8) })
+      }
+      face(q, p, 'face' + rating + n, 64 * n, 56, function (k2) {
+        k2.fillStyle = '#e4e3de'; k2.fillRect(0, 0, 64 * n, 56); k2.fillStyle = '#1c6fb4'; k2.fillRect(0, 3, 64 * n, 4)
+        k2.font = 'bold 17px Arial'; k2.fillText('CHNT', 5, 24); k2.fillStyle = '#333'; k2.font = '13px Arial'; k2.fillText('NB1-63', 5, 38); k2.fillText(rating, 5, 52)
+        k2.fillStyle = '#c33'; for (var j = 0; j < n; j++) k2.fillRect(64 * j + 44, 34, 11, 9)
+      }, w, .024, c, v - .0155, .059)
+    }
+    var mb = b.part('breakers', 'Motor breakers', 'pic', PHOTO + 'Four three-pole breakers in the top row, CHNT NB1-63, marked C16. All are switched on in the photos. Which motor each one feeds is not marked where the photos can show it. Breakers were reset on 8 September and in October 2026.',
+      'Each one cuts the power to one circuit on a short circuit or heavy overload.', 'Any lever that is down. One that trips again means a jam or a fault, so find it before resetting. Electrician: loose or burnt wires.')
+    var q1 = inner(mb, [-.9, .32, -.75], at(.25, .115, .06))
+    for (i = 0; i < 4; i++) breaker(q1, mb, 3, .04 + POLE + i * 3 * POLE, .115, 'C16')
+
+    var sm = b.part('smallbreakers', 'Small breakers', 'pic', PHOTO + 'One single-pole C6 at the left of the top row, and a two-pole C16 with a single-pole C6 at the right of the second row, all CHNT NB1-63. What each one feeds is not shown; control power, the fan and the speed drive are the likely ones.',
+      'Protect the smaller circuits in the panel.', 'All levers up. If the buttons and lights are dead but the main switch is on, look here first.')
+    breaker(inner(sm, [-.9, .32, -.67], at(.053, .115, .06)), sm, 1, .04, .115, 'C6')
+    var q2 = inner(sm, [-.9, .15, -.83], at(.34, .24, .06))
+    breaker(q2, sm, 2, .311, .24, 'C16'); breaker(q2, sm, 1, .311 + 2 * POLE, .24, 'C6')
+
+    var ct = b.part('contactors', 'Contactors', 'pic', PHOTO + 'Four CHNT NC1-0910 contactors, each with a block of extra contacts clipped on the front. The line has five start and stop buttons but only four contactors, because the pit rotors run from the speed drive (confirmed on site). That leaves the two incline conveyors, the trommel and the picking belt for these four; which is which is not marked.',
+      'Magnetic switches. A start button pulls one in and it switches its motor on.', 'Chattering or buzzing, burnt smell, and a contactor that stays in after the stop button is pressed. Extra contact blocks clipped on firmly.')
+    var q3 = inner(ct, [-.9, .15, -.75], at(.16, .24, .1)), cw = own(ct, 'white', 0xdad9d3), cd = own(ct, 'dark', 0x24272b), PIT4 = .067
+    for (i = 0; i < 4; i++) {
+      var cu = .032 + (i + .5) * PIT4
+      bx(q3, .062, .1, .035, cw, cu, .24, .01); bx(q3, .062, .058, .028, cd, cu, .24, .045)
+      ;[-.042, .042].forEach(function (e) { for (var k = 0; k < 4; k++) rod(q3, .0045, .004, ct.mat('steelL'), PX - .046, PT - .24 - e, PL - cu - (k - 1.5) * .014, 8) })
+      bx(q3, .036, .072, .036, cw, cu - .006, .243, .073)
+      face(q3, ct, 'aux', 72, 144, function (k) {
+        k.fillStyle = '#dad9d3'; k.fillRect(0, 0, 72, 144); k.fillStyle = '#8d9194'
+        ;[[20, 20], [52, 20], [20, 124], [52, 124]].forEach(function (n) { k.beginPath(); k.arc(n[0], n[1], 11, 0, 7); k.fill() })
+        k.fillStyle = '#1c6fb4'; k.font = 'bold 20px Arial'; k.fillText('CHNT', 8, 62); k.fillRect(0, 66, 72, 3); k.fillStyle = '#24272b'; k.fillRect(10, 76, 12, 22)
+      }, .036, .072, cu - .006, .243, .109)
+    }
+
+    var ol = b.part('overloads', 'Overload relays', 'pic', PHOTO + 'Four CHNT NR2-25 relays, one under each contactor. Each has a blue dial for the trip current, a red stop button and a blue reset button. The dial settings cannot be read. An overload relay is in the records for March 2026.',
+      'Trip a motor that draws too much current for too long, before it burns out.', 'Dial set to the current on the motor\u2019s nameplate. After a trip, find the jam first, let it cool, then press the blue reset.')
+    var q4 = inner(ol, [-.9, 0, -.75], at(.16, .335, .05)), ow = own(ol, 'white', 0xdddcd6)
+    for (i = 0; i < 4; i++) {
+      var ou = .032 + (i + .5) * PIT4
+      bx(q4, .06, .058, .05, ow, ou, .327, .012)
+      bx(q4, .06, .02, .036, ow, ou, .366, .012)
+      face(q4, ol, 'relay', 120, 116, function (k) {
+        k.fillStyle = '#dddcd6'; k.fillRect(0, 0, 120, 116); k.fillStyle = '#1c6fb4'; k.font = 'bold 18px Arial'; k.fillText('CHNT', 6, 18); k.fillRect(56, 11, 60, 4)
+        k.fillStyle = '#3a3f45'; k.font = '12px Arial'; k.fillText('STOP', 42, 52); k.fillText('RESET', 78, 52); k.fillText('TEST', 6, 88)
+      }, .06, .058, ou, .327, .062)
+      rod(q4, .0115, .01, own(ol, 'blue', 0x2d6fb8), PX - .066, PT - .321, PL - ou + .015, 18)
+      rod(q4, .0065, .01, own(ol, 'red', 0xc22a3a), PX - .066, PT - .339, PL - ou - .004, 14)
+      rod(q4, .0065, .008, ol.mats.blue, PX - .066, PT - .339, PL - ou - .019, 14)
+      for (var k5 = 0; k5 < 4; k5++) rod(q4, .0045, .004, ol.mat('steelL'), PX - .049, PT - .366, PL - ou - (k5 - 1.5) * .014, 8)
+    }
+
+    var vd = b.part('drive', 'Speed drive', 'pic', PHOTO + 'Black drive with a red display and its own up, down, run, set and stop keys. It reads 20.5, most likely the motor\u2019s speed in hertz. It sits crooked in the photos, as drawn here. Confirmed on site: it runs the pit rotors.',
+      'Runs the pit rotors at a speed that can be set, instead of straight on and off.', 'If the rotors stop, or run too slow or too fast, look at this display first. Ask the electrician why it sits crooked and whether it is screwed to the plate. Write down the normal reading and any fault code before resetting. Keep its cooling fins clear of dust. It stays charged after the power goes off, so wait the time given on its label.')
+    var q5 = inner(vd, [-.9, -.2, -.7], at(.095, .5, .15)), tilt = new THREE.Group(), dk = own(vd, 'case', 0x1b1c1f, .5), fin = own(vd, 'fin', 0x8b9094, .4, .5), mid = at(.095, .515, 0)
+    tilt.position.copy(mid); tilt.rotation.x = .2; q5.add(tilt)
+    /* in here x is out of the plate (minus), y up and z to the left */
+    box(tilt, .045, .2, .125, fin, -.03, 0, 0)
+    for (i = 0; i < 9; i++) box(tilt, .04, .024, .004, fin, -.03, .111, (i - 4) * .014)
+    box(tilt, .09, .19, .135, dk, -.097, -.006, 0)
+    box(tilt, .012, .13, .125, dk, -.147, -.03, 0)
+    box(tilt, .03, .012, .07, own(vd, 'terminals', 0x3f7d55), -.075, .094, 0)
+    for (i = 0; i < 8; i++) box(tilt, .002, .022, .005, own(vd, 'slot', 0x050506), -.1425, .06, (i - 3.5) * .012)
+    var pc = document.createElement('canvas'), k6 = pc.getContext('2d'); pc.width = 256; pc.height = 288
+    k6.translate(256, 0); k6.scale(-1, 1)
+    k6.fillStyle = '#1b1c1f'; k6.fillRect(0, 0, 256, 288); k6.fillStyle = '#c9c9c9'; k6.font = '14px Arial'; k6.fillText('DIGITAL OPERATOR', 58, 92)
+    k6.fillStyle = '#2a0505'; k6.fillRect(52, 18, 152, 58); k6.fillStyle = '#ff3b2a'; k6.font = 'bold 54px Menlo, monospace'; k6.fillText('20.5', 64, 66)
+    k6.fillStyle = '#8f9498'; k6.fillRect(40, 102, 176, 118)
+    ;[['\u25b2', '#3a3d41', 68, 132], ['\u25bc', '#3a3d41', 68, 188], ['RUN', '#7c7440', 188, 136], ['STOP', '#c0232b', 188, 190], ['SET', '#e3b51c', 128, 196]].forEach(function (n) {
+      k6.fillStyle = n[1]; k6.beginPath(); k6.ellipse(n[2], n[3], 21, 15, 0, 0, 7); k6.fill(); k6.fillStyle = n[0] === 'SET' ? '#222' : '#eee'; k6.font = 'bold 13px Arial'; k6.textAlign = 'center'; k6.fillText(n[0], n[2], n[3] + 5)
+    })
+    k6.fillStyle = '#7a1d20'; k6.beginPath(); k6.arc(128, 144, 19, 0, 7); k6.fill(); k6.fillStyle = '#c9ced4'; k6.fillRect(66, 238, 124, 32)
+    var pm = vd.mats.screen = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(pc) }), ps = add(tilt, new THREE.PlaneGeometry(.1, .1125), pm, -.1545, -.032, 0); ps.rotation.y = -Math.PI / 2
+
+    var tb = b.part('terminals', 'Terminal blocks', 'pic', PHOTO + 'A column of grey terminals with yellow and green earth terminals between them. The number of terminals is approximate.',
+      'Where the cables from the motors, buttons and emergency stop join the panel\u2019s own wiring.', 'Electrician: every screw tight, no bare or green copper, and wires marked. Many wires here are bunched up with no labels showing.')
+    var q6 = inner(tb, [-.9, -.2, -.88], at(.29, .47, .05)), tg = own(tb, 'grey', 0x8d9296), te = own(tb, 'earth', 0xc9a92c), tw = own(tb, 'pale', 0xcfcfc8)
+    for (i = 0; i < 17; i++) {
+      var tv = .385 + i * .0106, earth = i === 8 || i === 9 || i === 16, pale = i > 9 && i < 13
+      bx(q6, .06, .0098, .034, earth ? te : pale ? tw : tg, .29, tv, .01); bx(q6, .026, .0098, .012, earth ? te : pale ? tw : tg, .29, tv, .044)
+      ;[-.021, .021].forEach(function (e) { rod(q6, .0036, .004, tb.mat('steelL'), PX - .045, PT - tv, PL - .29 - e, 6) })
+    }
+
+    var fn = b.part('fan', 'Cooling fan', 'pic', PHOTO + 'A square black fan on the side wall, behind the upper vent.',
+      'Moves air through the cabinet so the speed drive and starters do not overheat.', 'Turns freely when the panel is on, with no grinding, and blades not caked with dust.')
+    var FY = PT - .17, GY = PT - .5, q7 = inner(fn, [-.6, .72, -.35], [XM, FY, Z0 + .04]), fk = own(fn, 'dark', 0x1f2124)
+    ;[[0, .075, .16, .012], [0, -.075, .16, .012], [.075, 0, .012, .16], [-.075, 0, .012, .16]].forEach(function (n) { box(q7, n[2], n[3], .045, fk, XM + n[0], FY + n[1], Z0 + .034) })
+    add(q7, new THREE.TorusGeometry(.068, .007, 8, 32), fk, XM, FY, Z0 + .05)
+    round(q7, .028, .036, fk, XM, FY, Z0 + .034, 20)
+    for (i = 0; i < 7; i++) { var blade = new THREE.Group(); blade.position.set(XM, FY, Z0 + .034); blade.rotation.z = i * Math.PI * 2 / 7; q7.add(blade); box(blade, .038, .03, .003, fk, .045, 0, 0).rotation.x = .6 }
+
+    var vn = b.part('vents', 'Vents', 'pic', 'Site photos of 23 December 2026. Two slatted covers on the side of the cabinet away from the pickers: the upper one has the fan behind it. Rust has run down beside the upper one, and both are thick with dirt.',
+      'Let cooling air in and out and keep splashes out.', 'Clean the slats and any filter behind them. Look for gaps round the edges where water gets in, starting at the rust streak.')
+    var q8 = vn.piece(g, [-.6, .78, -.8], [XM, FY, Z0 - .02]), vp = own(vn, 'paint', 0xbdb9ad), VW = .19
+    ;[FY, GY].forEach(function (y, n) {
+      box(q8, VW, .19, .008, vp, XM, y, Z0 - .01)
+      for (var k = 0; k < 13; k++) box(q8, VW, .004, .02, vp, XM, y - .084 + k * .014, Z0 - .021).rotation.x = -.6
+      if (!n) box(q8, .012, .2, .002, own(vn, 'rust', 0x6b4128, .95), XM - VW / 2 - .009, y, Z0 - .0075)
+    })
+
+    /* the wiring, simplified: it follows the photos but is not a wiring diagram */
+    var wr = b.part('wiring', 'Inside wiring', 'pic', PHOTO + 'Simplified: the colours and routes follow the photos, but this is not a wiring diagram. A lot of spare wire lies loose in the bottom.',
+      'Joins the main switch, breakers, starters, speed drive and terminals.', 'Electrician: melted or brittle covering, loose ends, and wires lying in the dirt at the bottom. There is no wiring diagram in the photos; ask for one to be kept with the panel.')
+    var q9 = inner(wr, [-.9, -.88, -.6], at(.2, .03, .06)), wc = { r: own(wr, 'red', 0xa82332), k: own(wr, 'black', 0x17181a), w: own(wr, 'white', 0xd9d3bd), g: own(wr, 'green', 0x1f6b41), y: own(wr, 'yellow', 0xd6b22e), o: own(wr, 'orange', 0xc9652a), b: own(wr, 'blue', 0x2d6fa8), h: own(wr, 'grey', 0x4a4d51) }
+    /* thick supply cable from the bottom up to the switch, and from the switch to the row of breakers */
+    wire(q9, .014, wc.k, [[.05, .61, .05], [.0, .55, .1], [-.004, .42, .12], [.012, .3, .12], [.012, .2, .1]])
+    ;[['r', 0], ['k', .008], ['w', .016]].forEach(function (n) {
+      wire(q9, .004, wc[n[0]], [[.03, .1, .09], [.0, .03, .06 + n[1]], [.05, .012, .035 + n[1]], [.2, .014, .03 + n[1]], [.39, .014, .03 + n[1]]])
+    })
+    for (i = 0; i < 13; i++) { var c1 = 'rkw'[(i + 2) % 3], u1 = .04 + (i + .5) * POLE; wire(q9, .0036, wc[c1], [[u1 - .012, .014, .035], [u1 - .002, .03, .055], [u1, .055, .056], [u1, .072, .05]]) }
+    for (i = 0; i < 12; i++) { var u2 = .04 + (i + 1.5) * POLE, u3 = .032 + (Math.floor(i / 3) + .5) * PIT4 + (i % 3 - 1.5) * .014; wire(q9, .0032, wc['rkw'[i % 3]], [[u2, .158, .05], [u2, .178, .06], [u3, .18, .06], [u3, .196, .05]]) }
+    ;[['o', .184, .078], ['w', .188, .086], ['b', .196, .082]].forEach(function (n) { wire(q9, .0028, wc[n[0]], [[.03, .3, .06], [.018, .24, .07], [.03, n[1] + .004, n[2]], [.15, n[1], n[2]], [.29, n[1] + .004, n[2]], [.305, .24, .08]]) })
+    ;['y', 'o', 'k'].forEach(function (n, e) { wire(q9, .0028, wc[n], [[.04, .288 + e * .003, .075], [.15, .292 + e * .003, .08], [.3, .29 + e * .003, .075], [.318, .34, .06], [.3, .385 + e * .004, .05], [.06, .385 + e * .004, .045]]) })
+    for (i = 0; i < 12; i++) {
+      var m4 = Math.floor(i / 3), u4 = .032 + (m4 + .5) * PIT4 + (i % 3 - 1.5) * .014, left = m4 < 2, e4 = i * .003
+      wire(q9, .0032, wc['rkw'[i % 3]], left ? [[u4, .368, .05], [u4, .395, .06], [.02 + e4, .42, .045], [.0 + e4, .5, .05], [.03 + e4, .59, .06], [.2, .61 - e4, .07], [.3 + e4, .6, .08]] : [[u4, .368, .05], [u4, .4, .06], [.21 + e4 * .6, .46, .05], [.215 + e4 * .6, .55, .05], [.27 + e4, .6, .06]])
+    }
+    ;['r', 'k'].forEach(function (n, e) { wire(q9, .0036, wc[n], [[.33, .285, .05], [.36, .3, .04], [.35, .37, .03], [.23, .385, .02], [.05, .4, .05], [.09 + e * .02, .385, .11], [.105 + e * .015, .425, .085]]) })
+    wire(q9, .0075, wc.h, [[.07, .61, .1], [.09, .625, .13], [.17, .62, .14], [.23, .58, .11], [.215, .53, .06]])
+    wire(q9, .0035, wc.g, [[.012, .1, .06], [.03, .15, .03], [.02, .3, .012], [.02, .385, .015], [.0, .5, .03], [.05, .6, .05]])
+    wire(q9, .0035, wc.g, [[.372, .2, .012], [.372, .35, .012], [.35, .45, .015], [.32, .48, .03]])
+    wire(q9, .003, wc.b, [[.43, .22, .1], [.445, .32, .1], [.42, .38, .09], [.3, .39, .06]])
+    /* terminals to the loose heap at the bottom right */
+    for (i = 0; i < 16; i++) { var tv2 = .39 + i * .0106, r2 = .5 + .5 * Math.sin(i * 7.3), r3 = .5 + .5 * Math.sin(i * 3.1 + 1); wire(q9, .0026, wc['kkhkwkkykkhkkgkr'[i]], [[.318, tv2, .05], [.345 + r2 * .02, tv2 + .01, .055], [.375 + r3 * .02, .52 + r2 * .02, .05 + r3 * .04], [.35 + r2 * .04, .59, .06 + r2 * .06], [.3 + r3 * .05, .605 - r2 * .03, .07 + r3 * .06]]) }
+    for (i = 0; i < 9; i++) { var tv3 = .39 + i * .0106; wire(q9, .0026, wc['bybowyokr'[i]], [[.262, tv3, .05], [.245 - i * .001, tv3 - .012, .055], [.25, .39, .06], [.26 + i * .003, .372, .055]]) }
+    for (i = 0; i < 4; i++) wire(q9, .003, wc['kwhk'[i]], [[.3, .6, .08], [.34 + i * .01, .55 - i * .008, .11], [.38 + i * .004, .57, .12], [.36, .61, .1], [.3, .615, .1 + i * .008]])
+
+    /* ---------- what it hangs on, and the cables below ---------- */
+    var LZ = B.w / 2 + .07, RX = LX - .1, R1 = .7, R2 = .275
+    var rl = b.part('rails', 'Mounting rails', 'pic', 'Site photos of 23 December 2026. Two pale steel channels across the last pair of legs.',
+      'Hold the cabinet and the junction box up off the floor.', 'Bolts tight at both legs, and no rust where the cabinet is fixed.')
+    var rp = own(rl, 'paint', 0xa9a69c), rg = rl.piece(g, [.6, .35, -.3], [RX, R1, -.3])
+    ;[R1, R2].forEach(function (y) { box(rg, .012, .045, 2 * LZ + .06, rp, RX, y, 0); SIDES.forEach(function (e) { box(rg, .03, .008, 2 * LZ + .06, rp, RX - .012, y + e * .02, 0) }) })
+    outline(rg)
+
+    var jb = b.part('junction', 'Junction box', 'pic', 'Site photos of 23 December 2026. A small steel box on the lower rail, beside the cabinet, with a lid held by four screws and two cables out of the bottom. It is shut in the photos, so what is joined inside is not known.',
+      'Joins cables where one run ends and the next begins.', 'All four lid screws in and tight, and both cable entries sealed. Have it opened and labelled the next time the power is locked off.')
+    var JZ = -.42, JY = .265, JS = .17, JD = .1, JX = RX - .028 - JD / 2, q10 = jb.piece(g, [0, -.5, .2], [JX - JD / 2, JY, JZ]), jm = own(jb, 'paint', 0xc2bfb5)
+    box(q10, JD, JS, JS, jm, JX, JY, JZ); box(q10, .008, JS + .006, JS + .006, jm, JX - JD / 2 - .003, JY, JZ)
+    SIDES.forEach(function (e) { SIDES.forEach(function (f) { rod(q10, .006, .005, jb.mat('black'), JX - JD / 2 - .009, JY + e * .07, JZ + f * .07, 10) }) })
+    ;[.04, -.04].forEach(function (e) { add(q10, new THREE.CylinderGeometry(.015, .015, .03, 10), jb.mat('black'), JX, JY - JS / 2 - .015, JZ + e) })
+    outline(q10)
+
+    var mc = b.part('motorcables', 'Motor and supply cables', 'pic', 'Site photos of 23 December 2026. Black cables come out of the bottom of the cabinet, turn up beside it and run along the top rail to the far leg. One length is coiled and tied to the lower rail. Which cable goes to which motor is not marked, and the number drawn is approximate.',
+      'Carry the power in, and out to each motor.', 'Cuts, rubbing on the legs and rails, and missing cable ties. The loops hang low, where trash and wet floors reach them. Label each cable at both ends.')
+    var q11 = mc.piece(g, [0, -.8, .6], [XM, .05, .2]), ck = own(mc, 'black', 0x1a1b1d, .7), tie = own(mc, 'tie', 0xb9b6aa), UZ = Z0 - .055
+    for (i = 0; i < 6; i++) {
+      var gz = Z1 - .12 - i * .05, a6 = (i % 3 - 1) * .017, b6 = i > 2 ? .017 : 0, low = .035 + i * .006
+      add(q11, new THREE.CylinderGeometry(.013, .013, .03, 8), ck, XM - .02, Y0 - .018, gz)
+      tube(q11, [V(XM - .02, Y0 - .03, gz), V(XM - .02, .075, gz - .015), V(XM + a6, low, gz - .1), V(XM + a6, low + .005, Z0 + .03), V(XM + .02 + a6, .12, UZ - b6), V(XM + .03 + a6, .4, UZ - b6), V(XM + .04 + a6, .62, UZ - b6), V(RX - .035 - b6 * .6, R1 + .015 + a6 * .8, UZ - .1), V(RX - .035 - b6 * .6, R1 + a6, -.3), V(RX - .035 - b6 * .6, R1 + .01 + a6, -LZ + .1), V(LX - .1, .86 + a6, -LZ + .02)], .0085, ck, 70)
+    }
+    ;[[XM + .03, .2, UZ - .008], [XM + .033, .46, UZ - .008]].forEach(function (n) { box(q11, .06, .008, .045, tie, n[0], n[1], n[2]) })
+    ;[-.18, -.42].forEach(function (z) { box(q11, .035, .062, .008, tie, RX - .038, R1, z) })
+    /* the coil, then on to the junction box, and out of it up the far leg */
+    for (i = 0; i < 4; i++) { var ring = add(q11, new THREE.TorusGeometry(.082 + (i % 2) * .012, .0095, 8, 40), ck, RX - .05 - i * .013, R2 - .105, -.165); ring.rotation.y = Math.PI / 2 }
+    box(q11, .07, .03, .008, tie, RX - .055, R2 - .02, -.165)
+    tube(q11, [V(RX - .05, R2 - .16, -.24), V(RX - .06, .12, -.3), V(JX, .11, JZ + .06), V(JX, JY - JS / 2 - .03, JZ + .04)], .0095, ck)
+    tube(q11, [V(JX, JY - JS / 2 - .03, JZ - .04), V(JX, .1, JZ - .07), V(JX - .01, .09, -LZ), V(LX - .11, .2, -LZ - .09), V(LX - .11, .5, -LZ - .1), V(LX - .1, .8, -LZ - .08)], .012, ck, 40)
 
     /* the button box hangs on the side frame, its face tilted up towards the pickers */
     var BX = LX - 1.15, BW = .56, zf = B.w / 2 + .1, bx = b.part('buttonbox', 'Button box', 'pic', 'Bare steel box with a sloping face, fixed to the blue side frame of the picking belt. The records show it was cleaned at least four times between February and October 2026.',
       'Holds the start and stop buttons where the pickers can reach them.', 'Lid screws tight, no water or syrup inside, and both cable entries sealed.')
-    var stl = own(bx, 'steel', 0x767a7c, .5, .1), qg = bx.piece(g, [-.1, .5, .2]), sh = new THREE.Shape(), Q = [[0, 0], [.15, 0], [.15, .055], [.035, .185], [0, .185]]
+    var stl = own(bx, 'steel', 0x767a7c, .5, .1), qg = bx.piece(g, [.5, .5, .1]), sh = new THREE.Shape(), Q = [[0, 0], [.15, 0], [.15, .055], [.035, .185], [0, .185]]
     Q.forEach(function (q, n) { n ? sh.lineTo(q[0], q[1]) : sh.moveTo(q[0], q[1]) })
     /* drawn in the z-y plane, then swept along the belt */
     var bodyM = add(qg, new THREE.ExtrudeGeometry(sh, { depth: BW, bevelEnabled: false }), stl, BX + BW / 2, .875, zf); bodyM.rotation.y = -Math.PI / 2
@@ -1224,7 +1560,7 @@
 
     var bt = b.part('buttons', 'Start and stop buttons', 'pic', 'Five in a row, each with a green start half, a red stop half and a light between them. Which button runs which motor cannot be read. Failures and sticking are on record in November 2025 and February, March and October 2026.',
       'Green starts a motor, red stops it.', 'Each one presses and springs back without sticking. Look for cracked covers: on the fourth one from the hopper conveyor the red half looks grey and worn in the video.')
-    var hg = bt.piece(g, [-.1, .78, .46]), face = new THREE.Group(), A = Math.atan2(.13, .115)
+    var hg = bt.piece(g, [.5, .73, .26]), face = new THREE.Group(), A = Math.atan2(.13, .115)
     face.position.set(BX, .875 + .12, zf + .0925); face.rotation.x = -(Math.PI / 2 - A); hg.add(face)
     var grn = own(bt, 'green', 0x1f7a4d), rd = own(bt, 'red', 0xb02a30), lens = own(bt, 'lens', 0xe4e2dc), worn = own(bt, 'worn', 0x77716c), rim = own(bt, 'rim', 0xc4c7c9, .4, .1)
     function pill(m, w2, h2, d, x, z) { var s2 = new THREE.Shape(); s2.absarc(0, h2 - w2, w2, 0, Math.PI, false); s2.absarc(0, -(h2 - w2), w2, Math.PI, 2 * Math.PI, false); s2.closePath(); return add(face, new THREE.ExtrudeGeometry(s2, { depth: d, bevelEnabled: false, curveSegments: 14 }), m, x, 0, z) }
@@ -1237,22 +1573,24 @@
       box(face, .04, .02, .006, lens, kx, 0, .015)
     }
 
-    var cb = b.part('cables', 'Cables', 'pic', 'Two pale cables leave the front of the button box, loop along the frame and go down beside the leg. Where they enter the cabinet is assumed.',
+    var cb = b.part('cables', 'Button cables', 'pic', 'Two pale cables leave the front of the button box, loop along the frame, go down beside the leg, hang under the cabinet and come up through its bottom.',
       'Carry the button signals to the panel.', 'Cuts, loose cable ties, cracked seals where they enter the box, and cables hanging where they can be caught.')
-    var pale = own(cb, 'pale', 0xc9c4b6), brass = own(cb, 'gland', 0xa89c78, .4, .6), wg = cb.piece(g, [.16, .3, .42], [LX - .4, .87, zf + .02])
+    var pale = own(cb, 'pale', 0xc9c4b6), brass = own(cb, 'gland', 0xa89c78, .4, .6), wg = cb.piece(g, [.2, .86, .72], [LX - .32, .87, zf + .02])
     function cable(pts) { add(wg, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(function (q) { return new THREE.Vector3(q[0], q[1], q[2]) })), 60, .011, 8, false), pale, 0, 0, 0) }
     ;[.13, -.14].forEach(function (d, n) {
       var gx = BX + d, y = .9, z = zf + .15
       round(wg, .02, .05, brass, gx, y, z + .025, 8)
-      cable([[gx, y, z + .05], [gx + .02, y - .06, z + .07], [gx + .12, y - .1 + n * .02, z + .03], [LX - .62, .82 + n * .02, zf + .03], [LX - .4, .87 + n * .02, zf + .02], [LX - .27, .8, zf + .01], [LX - .262, .5, .58], [LX - .262, .2 + n * .05, .5], [X1 - .02, .14 + n * .05, Z1 + .01]])
+      cable([[gx, y, z + .05], [gx + .02, y - .06, z + .07], [gx + .12, y - .1 + n * .02, z + .03], [LX - .62, .82 + n * .02, zf + .03], [LX - .32, .87 + n * .02, zf + .02], [LX - .13, .84, zf + .01], [LX - .1, .7, zf - .01], [LX - .1, .3, zf - .02], [LX - .15, .07, .57], [XM + .05, .025 + n * .012, .44], [XM + .05, .06, .3 - n * .03], [XM + .05, Y0 - .01, .29 - n * .03]])
     })
 
-    return { parts: b.parts }
+    return { parts: b.parts, pose: function (e) { apart = e; hang() },
+      /* v: 0 shut, 1 open */
+      door: function (v) { swing = v; hang() } }
   }
 
   window.ConveyorSections = { pit: pit, pitConveyor: pitConveyor, trommel: trommel, pickingBelt: pickingBelt, hopperConveyor: hopperConveyor, surgeHopper: surgeHopper, electrics: electrics, viewer: function (x) {
     x.list = SECTIONS; x.whole = 'Whole line'
-    x.note = 'In photos: seen in the site photos and videos of 10 and 22 December. Confirmed: not in a photo, but confirmed by someone on site. On record: named in your maintenance records. Earlier model: drawn by eye earlier. Assumed: please check on site. Sizes are not measured.'
+    x.note = 'In photos: seen in the site photos and videos of 10, 22 and 23 December. Confirmed: not in a photo, but confirmed by someone on site. On record: named in your maintenance records. Earlier model: drawn by eye earlier. Assumed: please check on site. Sizes are not measured.'
     return SectionViewer(x)
   } }
 })()

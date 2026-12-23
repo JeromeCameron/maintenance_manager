@@ -3,7 +3,7 @@
 
    x: { list: [{ id, title, view: { th, ph } }], whole: the way-out button, note: what the source tags mean, more(p, info, el)?, side: room kept for names each side?,
         scene, camera, rootG, stage, cvs, showTab, setGoal({ t, r, th, ph }), home, clear, ray(e),
-        sections: { id: { root, parts, conveyor?, level? } } }
+        sections: { id: { root, parts, conveyor?, level?, pose(e)? } } }   pose is told how far apart the section is, 0 to 1
    A part: { id, num, name, src, how, desc, check, pn?, mats, pieces: [{ g, off, at? }] } */
 (function () {
   var SOURCE = { pic: 'In photos', man: 'In manual', con: 'Confirmed', rec: 'On record', mod: 'Earlier model', asm: 'Assumed' }
@@ -18,7 +18,8 @@
     list0.forEach(function (s) {
       var d = x.sections[s.id]
       if (!d) return
-      s.root = d.root; s.parts = d.parts; s.conveyor = d.conveyor
+      s.root = d.root; s.parts = d.parts; s.conveyor = d.conveyor; s.level = d.level; s.pose = d.pose
+      if (s.pose) s.pose(0)
       s.root.updateMatrixWorld(true)
       s.parts.forEach(function (p) {
         p.pieces.forEach(function (q) {
@@ -198,6 +199,7 @@
     function pose() {
       var e = ex * ex * (3 - 2 * ex)
       cur.parts.forEach(function (p) { p.pieces.forEach(function (q) { q.g.position.copy(q.off).multiplyScalar(e) }) })
+      if (cur.pose) cur.pose(e)
       if (cur.conveyor) { var apart = ex > .001; if (apart && !cur.conveyor.hold) cur.conveyor.park(); cur.conveyor.hold = apart }
     }
 
