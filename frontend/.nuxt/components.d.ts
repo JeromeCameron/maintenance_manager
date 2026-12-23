@@ -16,8 +16,11 @@ type LazyComponent<T> = DefineComponent<HydrationStrategies, {}, {}, {}, {}, {},
 
 export const AndonBoard: typeof import("../components/AndonBoard.vue")['default']
 export const AssetModal: typeof import("../components/AssetModal.vue")['default']
+export const AssetPerformance: typeof import("../components/AssetPerformance.vue")['default']
 export const AttentionQueue: typeof import("../components/AttentionQueue.vue")['default']
 export const BaleFace: typeof import("../components/BaleFace.vue")['default']
+export const BudgetBurn: typeof import("../components/BudgetBurn.vue")['default']
+export const BudgetByType: typeof import("../components/BudgetByType.vue")['default']
 export const BudgetModal: typeof import("../components/BudgetModal.vue")['default']
 export const ChecklistModal: typeof import("../components/ChecklistModal.vue")['default']
 export const DowntimeModal: typeof import("../components/DowntimeModal.vue")['default']
@@ -121,8 +124,11 @@ export const Body: typeof import("../node_modules/nuxt/dist/head/runtime/compone
 export const NuxtIsland: typeof import("../node_modules/nuxt/dist/app/components/nuxt-island")['default']
 export const LazyAndonBoard: LazyComponent<typeof import("../components/AndonBoard.vue")['default']>
 export const LazyAssetModal: LazyComponent<typeof import("../components/AssetModal.vue")['default']>
+export const LazyAssetPerformance: LazyComponent<typeof import("../components/AssetPerformance.vue")['default']>
 export const LazyAttentionQueue: LazyComponent<typeof import("../components/AttentionQueue.vue")['default']>
 export const LazyBaleFace: LazyComponent<typeof import("../components/BaleFace.vue")['default']>
+export const LazyBudgetBurn: LazyComponent<typeof import("../components/BudgetBurn.vue")['default']>
+export const LazyBudgetByType: LazyComponent<typeof import("../components/BudgetByType.vue")['default']>
 export const LazyBudgetModal: LazyComponent<typeof import("../components/BudgetModal.vue")['default']>
 export const LazyChecklistModal: LazyComponent<typeof import("../components/ChecklistModal.vue")['default']>
 export const LazyDowntimeModal: LazyComponent<typeof import("../components/DowntimeModal.vue")['default']>

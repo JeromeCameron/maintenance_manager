@@ -368,8 +368,8 @@ function toCSV(headers: string[], rows: (string | number | boolean | null | unde
   const esc = (v: string | number | boolean | null | undefined) => `"${String(v ?? "").replace(/"/g, '""')}"`
   return [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n")
 }
-function triggerDownload(filename: string, csv: string) {
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
+function triggerDownload(filename: string, content: string | Blob) {
+  const blob = typeof content === "string" ? new Blob([content], { type: "text/csv;charset=utf-8;" }) : content
   const url = URL.createObjectURL(blob)
   const a = document.createElement("a"); a.href = url; a.download = filename
   document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url)
@@ -783,6 +783,27 @@ async function openWeeklyReport() {
     reportError.value = (e as Error).message ?? "Failed to generate report"
   } finally {
     generatingReport.value = false
+  }
+}
+
+// ── Weekly presentation (PowerPoint, last Sunday to Saturday) ──
+const makingDeck = ref(false)
+const deckError = ref(false)
+
+async function downloadWeeklyDeck() {
+  makingDeck.value = true
+  deckError.value = false
+  try {
+    const res = await fetch(`${config.public.apiBase}/reports/weekly-deck`, {
+      headers: { Authorization: `Bearer ${token.value}` },
+    })
+    if (!res.ok) throw new Error(`Server error ${res.status}`)
+    const name = res.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1]
+    triggerDownload(name ?? "weekly-maintenance-update.pptx", await res.blob())
+  } catch {
+    deckError.value = true
+  } finally {
+    makingDeck.value = false
   }
 }
 
@@ -1356,9 +1377,11 @@ function downloadBuilderCsv() {
           <USelect v-model="selectedDays" :items="timelineOptions" aria-label="Date range" class="w-36" />
         </template>
         <UButton color="neutral" variant="outline" leading-icon="i-heroicons-document-text" :loading="generatingReport" @click="openWeeklyReport">Weekly report</UButton>
+        <UButton color="neutral" variant="outline" leading-icon="i-heroicons-arrow-down-tray" :loading="makingDeck" title="PowerPoint for last week, Sunday to Saturday" @click="downloadWeeklyDeck">Weekly presentation</UButton>
       </div>
     </div>
     <p v-if="downloadError" class="text-sm text-down">{{ downloadError }}</p>
+    <p v-if="deckError" class="text-sm text-down">The weekly presentation couldn't be made. Try again.</p>
     <p v-if="reportError" class="text-sm text-down">The weekly report couldn't be opened: {{ reportError }}. Try again.</p>
 
     <!-- ═══════════════════════════════════════════════════════════ -->

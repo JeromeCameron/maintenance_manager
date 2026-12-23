@@ -58,6 +58,23 @@ def get_production_downtime_hours(
     return round(total_hours, 2)
 
 
+def downtime_hours_by_day(
+    start: datetime,
+    end: datetime,
+    holidays: set[date],
+    shift_asset: bool = False,
+) -> dict[date, float]:
+    """Production hours lost on each day between two moments. A night shift counts on
+    the day it starts, as in ``split_downtime_by_month``, so days add up to its months."""
+    days: dict[date, float] = {}
+    if end <= start:
+        return days
+    for day, hours in _iter_shift_overlaps(start, end, holidays, shift_asset):
+        if hours > 0:
+            days[day] = days.get(day, 0.0) + hours
+    return days
+
+
 def split_downtime_by_month(
     session: Session,
     start_date: date,

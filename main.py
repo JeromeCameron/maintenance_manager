@@ -72,6 +72,7 @@ app.add_middleware(
     ],
     allow_credentials=True,
     allow_methods=["*"],
+    expose_headers=["Content-Disposition"],  # so the browser can read a download's file name
     allow_headers=["*"],
 )
 

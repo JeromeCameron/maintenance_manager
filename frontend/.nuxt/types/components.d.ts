@@ -16,8 +16,11 @@ type LazyComponent<T> = DefineComponent<HydrationStrategies, {}, {}, {}, {}, {},
 interface _GlobalComponents {
   AndonBoard: typeof import("../../components/AndonBoard.vue")['default']
   AssetModal: typeof import("../../components/AssetModal.vue")['default']
+  AssetPerformance: typeof import("../../components/AssetPerformance.vue")['default']
   AttentionQueue: typeof import("../../components/AttentionQueue.vue")['default']
   BaleFace: typeof import("../../components/BaleFace.vue")['default']
+  BudgetBurn: typeof import("../../components/BudgetBurn.vue")['default']
+  BudgetByType: typeof import("../../components/BudgetByType.vue")['default']
   BudgetModal: typeof import("../../components/BudgetModal.vue")['default']
   ChecklistModal: typeof import("../../components/ChecklistModal.vue")['default']
   DowntimeModal: typeof import("../../components/DowntimeModal.vue")['default']
@@ -121,8 +124,11 @@ interface _GlobalComponents {
   NuxtIsland: typeof import("../../node_modules/nuxt/dist/app/components/nuxt-island")['default']
   LazyAndonBoard: LazyComponent<typeof import("../../components/AndonBoard.vue")['default']>
   LazyAssetModal: LazyComponent<typeof import("../../components/AssetModal.vue")['default']>
+  LazyAssetPerformance: LazyComponent<typeof import("../../components/AssetPerformance.vue")['default']>
   LazyAttentionQueue: LazyComponent<typeof import("../../components/AttentionQueue.vue")['default']>
   LazyBaleFace: LazyComponent<typeof import("../../components/BaleFace.vue")['default']>
+  LazyBudgetBurn: LazyComponent<typeof import("../../components/BudgetBurn.vue")['default']>
+  LazyBudgetByType: LazyComponent<typeof import("../../components/BudgetByType.vue")['default']>
   LazyBudgetModal: LazyComponent<typeof import("../../components/BudgetModal.vue")['default']>
   LazyChecklistModal: LazyComponent<typeof import("../../components/ChecklistModal.vue")['default']>
   LazyDowntimeModal: LazyComponent<typeof import("../../components/DowntimeModal.vue")['default']>

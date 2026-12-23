@@ -9,6 +9,7 @@ from crud.report_builder import get_report_builder_metadata, run_custom_report
 from schema.database import get_session
 from schema.models import User
 from schema.report_builder_schemas import CustomReportRequest, CustomReportResponse, ReportBuilderMetadata
+from utils.weekly_deck import generate_weekly_deck
 from utils.weekly_report import generate_weekly_report
 from utils.weekly_report_html import generate_weekly_report_html
 
@@ -25,6 +26,21 @@ def download_weekly_report(
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/weekly-deck", status_code=status.HTTP_200_OK)
+def download_weekly_deck(
+    session: Session = Depends(get_session),
+    _=Depends(get_current_user),
+):
+    """The weekly PowerPoint, for the last full Sunday to Saturday week."""
+    content, week_end = generate_weekly_deck(session)
+    filename = f"weekly-maintenance-update-{week_end.isoformat()}.pptx"
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

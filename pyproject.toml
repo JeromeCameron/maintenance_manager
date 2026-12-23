@@ -19,6 +19,7 @@ dependencies = [
     "sqlmodel>=0.0.38",
     "matplotlib>=3.9",
     "reportlab>=4.2",
+    "python-pptx>=1.0.2",
 ]
 
 [dependency-groups]
