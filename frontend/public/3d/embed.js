@@ -126,7 +126,9 @@
       if (/\u00b7/.test(n.textContent)) n.textContent = n.textContent.replace(/\s*\u00b7\s*/g, ', ')
     })
     if (!ctx || info.querySelector('.istock')) return
-    var body = info.textContent, name = text(info.querySelector('h3'))
+    // Each piece of text on its own, or a part number at the end of one runs into the next word and is missed
+    var body = '', name = text(info.querySelector('h3')), walk = document.createTreeWalker(info, NodeFilter.SHOW_TEXT)
+    while (walk.nextNode()) body += walk.currentNode.nodeValue + ' '
     var hits = ctx.stock.filter(function (p) {
       if (/[a-z]/i.test(p.no) && p.no.length >= 4) {
         var re = new RegExp('(^|[^\\w-])' + p.no.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^\\w-])', 'i')
