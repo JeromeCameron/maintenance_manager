@@ -330,35 +330,79 @@ function onWoSaved(w: WorkOrder) {
 // ── Print ──────────────────────────────────────────────────────
 const esc = (s?: string | null) => (s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!))
 function printChecklist() {
-  const mark = (on: boolean) => `<span class="box${on ? " on" : ""}"></span>`
-  const rows = groups.value.map((g) => `<tr><th colspan="3" class="cat">${esc(g.name)}</th></tr>` + g.list.map((i) => {
+  // Ticks are drawn as lines, not background colour: browsers leave backgrounds out of print by default
+  const tick = '<svg viewBox="0 0 12 12"><path d="M2 6.5 4.8 9.2 10 3" fill="none" stroke="#1E2A2F" stroke-width="2.2"/></svg>'
+  const mark = (on: boolean, label: string) => `<span class="opt${on ? " on" : ""}"><span class="box">${on ? tick : ""}</span>${label}</span>`
+  const row = (i: InspectionTemplateItem) => {
     const a = answers.value[i.id!]
     return `<tr><td>${esc(inspQuestion(i.question))}${i.is_critical ? ' <b class="crit">Critical</b>' : ""}</td>
-      <td class="res">${mark(a?.result === "pass")} Pass ${mark(a?.result === "fail")} Fail ${mark(a?.result === "na")} N/A</td>
+      <td class="res">${mark(a?.result === "pass", "Pass")}${mark(a?.result === "fail", "Fail")}${mark(a?.result === "na", "N/A")}</td>
       <td class="note">${esc(a?.notes)}</td></tr>`
-  }).join("")).join("")
-  const html = `<!DOCTYPE html><html><head><title>${esc(title.value)}</title>
+  }
+  // A category heading shares a block with its first question, so it never sits alone at the foot of a page
+  const rows = groups.value.map((g) =>
+    `<tbody class="keep"><tr><th colspan="3" class="cat">${esc(g.name)}</th></tr>${g.list.slice(0, 1).map(row).join("")}</tbody>`
+    + `<tbody>${g.list.slice(1).map(row).join("")}</tbody>`).join("")
+
+  const f = form.value
+  const site = siteName.value.get(assetById.value.get(f.asset_id ?? "")?.location_id)
+  const date = f.inspection_date ? woShortDate(f.inspection_date, true) : ""
+  const details = ([
+    ["Machine", f.asset_id ? machine(f.asset_id) : ""],
+    ["Site", site],
+    ["Inspection no.", f.inspection_no],
+    ["Date", date],
+    ["Time", inspTime(f.inspection_time)],
+    ["Inspector", f.inspected_by ? userName.value.get(f.inspected_by) : ""],
+  ] as [string, string | undefined][]).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")
+  // A blank or part-filled form has no result yet, so none is printed
+  const decided = !!original.value.submitted || (answered.value > 0 && !unanswered.value)
+  const result = decided ? `<b class="result${finalResult.value === "fail" ? " crit" : ""}">Result: ${inspResultLabel[finalResult.value]}</b>` : ""
+  // Later pages carry this line at the top, so a loose sheet can be matched to its inspection
+  const running = [title.value, site, date, f.inspection_no].filter(Boolean).join("  |  ").replace(/[\\"<>\n\r]/g, " ")
+
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(title.value)}</title>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Semi+Condensed:wght@600&display=swap" rel="stylesheet">
   <style>
-    @page { size: A4; margin: 14mm; }
-    body { font-family: Barlow, Arial, sans-serif; font-size: 11.5px; color: #1E2A2F; margin: 0; }
-    h1 { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-size: 20px; margin: 0; }
-    .sub { color: #56646A; margin: 2px 0 12px; }
-    table { width: 100%; border-collapse: collapse; }
-    td { padding: 5px 6px; border-bottom: 1px solid #C9CFC6; vertical-align: top; }
-    th.cat { text-align: left; font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-size: 13px; padding: 12px 6px 4px; border-bottom: 1.5px solid #1E2A2F; }
-    .res { white-space: nowrap; width: 170px; color: #56646A; }
-    .note { width: 34%; color: #56646A; }
-    .crit { color: #C2372B; font-weight: 600; }
-    .box { display: inline-block; width: 10px; height: 10px; border: 1.2px solid #56646A; border-radius: 2px; vertical-align: -1px; margin: 0 2px 0 8px; }
-    .box.on { background: #1E2A2F; border-color: #1E2A2F; }
-    .sig { display: flex; gap: 32px; margin-top: 28px; }
-    .sig div { flex: 1; border-top: 1px solid #56646A; padding-top: 3px; color: #56646A; }
+    @page { size: A4; margin: 16mm 14mm;
+      @top-left { content: "${running}"; font: 9px Barlow, Arial, sans-serif; color: #56646A; }
+      @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 9px Barlow, Arial, sans-serif; color: #56646A; } }
+    @page :first { margin-top: 12mm; @top-left { content: ""; } }
+    * { box-sizing: border-box; }
+    body { font-family: Barlow, Arial, sans-serif; font-size: 12px; line-height: 1.35; color: #1E2A2F; margin: 0; }
+    h1 { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-size: 24px; line-height: 1.15; margin: 0; }
+    .top { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding-bottom: 8px; border-bottom: 2px solid #1E2A2F; }
+    .top p { margin: 0; white-space: nowrap; color: #56646A; }
+    .result { font-size: 16px; margin-right: 14px; }
+    .result:not(.crit) { color: #1E2A2F; }
+    dl { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 24px; margin: 0 0 14px; }
+    dl div { padding: 7px 0 5px; border-bottom: 1px solid #C9CFC6; }
+    dt { font-size: 10.5px; color: #56646A; }
+    dd { margin: 0; min-height: 19px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .c-res { width: 178px; } .c-note { width: 35%; }
+    thead { display: table-header-group; }
+    thead th { text-align: left; font-size: 10.5px; font-weight: 400; color: #56646A; padding: 0 8px 4px 0; }
+    tr, .keep { break-inside: avoid; }
+    td { height: 34px; padding: 8px 8px 8px 0; border-bottom: 1px solid #C9CFC6; vertical-align: top; overflow-wrap: anywhere; }
+    th.cat { text-align: left; font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-size: 15px; padding: 12px 0 4px; border-bottom: 1.5px solid #1E2A2F; }
+    td.res { white-space: nowrap; color: #56646A; }
+    td.note { border-left: 1px solid #C9CFC6; padding-left: 8px; }
+    .crit { color: #C2372B; font-weight: 600; white-space: nowrap; }
+    .opt { display: inline-flex; align-items: center; gap: 5px; margin-right: 13px; }
+    .opt.on { color: #1E2A2F; font-weight: 600; }
+    .box { width: 14px; height: 14px; border: 1.2px solid #56646A; border-radius: 2px; }
+    .on .box { border-color: #1E2A2F; }
+    .box svg { display: block; width: 100%; height: 100%; }
+    .notes { margin: 16px 0 0; white-space: pre-line; }
+    .sig { display: flex; gap: 32px; margin-top: 52px; break-inside: avoid; }
+    .sig div { flex: 1; border-top: 1px solid #1E2A2F; padding-top: 4px; color: #56646A; }
   </style></head><body>
-  <h1>${esc(title.value)}</h1>
-  <p class="sub">${esc([form.value.inspection_no, subtitle.value].filter(Boolean).join(". "))}</p>
-  <table>${rows}</table>
-  ${form.value.notes ? `<p style="margin-top:12px"><b>Notes.</b> ${esc(form.value.notes)}</p>` : ""}
+  <div class="top"><h1>${esc(inspTemplateName(template.value))}</h1><p>${result}${answered.value} of ${items.value.length} answered</p></div>
+  <dl>${details}</dl>
+  <table><colgroup><col><col class="c-res"><col class="c-note"></colgroup>
+    <thead><tr><th>Check</th><th>Result</th><th style="padding-left:8px">Notes</th></tr></thead>${rows}</table>
+  ${f.notes ? `<p class="notes"><b>Notes.</b> ${esc(f.notes)}</p>` : ""}
   <div class="sig"><div>Inspected by</div><div>Signature</div><div>Date</div></div>
   </body></html>`
   const win = window.open("", "_blank", "width=860,height=900")

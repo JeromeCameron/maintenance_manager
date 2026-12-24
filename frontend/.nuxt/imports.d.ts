@@ -36,6 +36,7 @@ export { useAssetModels } from '../composables/useAssetModels';
 export { assetStatusLabel, assetTileClass, assetTypeLetter, assetTypeName, assetTileLabels, groupAssetsBySite } from '../composables/useAssetTiles';
 export { AVAILABILITY_TARGET, useAssets, PerformanceMonth, AssetPerformance } from '../composables/useAssets';
 export { useAuth } from '../composables/useAuth';
+export { blankSheets, blankSheetHtml, printBlankSheet, BlankSheet } from '../composables/useBlankChecklist';
 export { useCommodityRates, CommodityRate } from '../composables/useCommodityRates';
 export { useCriticality } from '../composables/useCriticality';
 export { useDowntime, DowntimeFactorSummaryRow } from '../composables/useDowntime';

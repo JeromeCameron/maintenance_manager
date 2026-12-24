@@ -24,6 +24,8 @@ declare global {
   const assetTypeLetter: typeof import('../../composables/useAssetTiles').assetTypeLetter
   const assetTypeName: typeof import('../../composables/useAssetTiles').assetTypeName
   const avatarGroupInjectionKey: typeof import('../../node_modules/@nuxt/ui/dist/runtime/composables/useAvatarGroup').avatarGroupInjectionKey
+  const blankSheetHtml: typeof import('../../composables/useBlankChecklist').blankSheetHtml
+  const blankSheets: typeof import('../../composables/useBlankChecklist').blankSheets
   const buttonGroupInjectionKey: typeof import('../../node_modules/@nuxt/ui/dist/runtime/composables/useButtonGroup').buttonGroupInjectionKey
   const callOnce: typeof import('../../node_modules/nuxt/dist/app/composables/once').callOnce
   const cancelIdleCallback: typeof import('../../node_modules/nuxt/dist/app/compat/idle-callback').cancelIdleCallback
@@ -162,6 +164,7 @@ declare global {
   const preloadPayload: typeof import('../../node_modules/nuxt/dist/app/composables/payload').preloadPayload
   const preloadRouteComponents: typeof import('../../node_modules/nuxt/dist/app/composables/preload').preloadRouteComponents
   const prerenderRoutes: typeof import('../../node_modules/nuxt/dist/app/composables/ssr').prerenderRoutes
+  const printBlankSheet: typeof import('../../composables/useBlankChecklist').printBlankSheet
   const provide: typeof import('vue').provide
   const proxyRefs: typeof import('vue').proxyRefs
   const reactive: typeof import('vue').reactive
@@ -368,6 +371,9 @@ declare global {
   export type { PerformanceMonth, AssetPerformance } from '../../composables/useAssets'
   import('../../composables/useAssets')
   // @ts-ignore
+  export type { BlankSheet } from '../../composables/useBlankChecklist'
+  import('../../composables/useBlankChecklist')
+  // @ts-ignore
   export type { CommodityRate } from '../../composables/useCommodityRates'
   import('../../composables/useCommodityRates')
   // @ts-ignore
@@ -428,6 +434,8 @@ declare module 'vue' {
     readonly assetTypeLetter: UnwrapRef<typeof import('../../composables/useAssetTiles')['assetTypeLetter']>
     readonly assetTypeName: UnwrapRef<typeof import('../../composables/useAssetTiles')['assetTypeName']>
     readonly avatarGroupInjectionKey: UnwrapRef<typeof import('../../node_modules/@nuxt/ui/dist/runtime/composables/useAvatarGroup')['avatarGroupInjectionKey']>
+    readonly blankSheetHtml: UnwrapRef<typeof import('../../composables/useBlankChecklist')['blankSheetHtml']>
+    readonly blankSheets: UnwrapRef<typeof import('../../composables/useBlankChecklist')['blankSheets']>
     readonly buttonGroupInjectionKey: UnwrapRef<typeof import('../../node_modules/@nuxt/ui/dist/runtime/composables/useButtonGroup')['buttonGroupInjectionKey']>
     readonly callOnce: UnwrapRef<typeof import('../../node_modules/nuxt/dist/app/composables/once')['callOnce']>
     readonly cancelIdleCallback: UnwrapRef<typeof import('../../node_modules/nuxt/dist/app/compat/idle-callback')['cancelIdleCallback']>
@@ -566,6 +574,7 @@ declare module 'vue' {
     readonly preloadPayload: UnwrapRef<typeof import('../../node_modules/nuxt/dist/app/composables/payload')['preloadPayload']>
     readonly preloadRouteComponents: UnwrapRef<typeof import('../../node_modules/nuxt/dist/app/composables/preload')['preloadRouteComponents']>
     readonly prerenderRoutes: UnwrapRef<typeof import('../../node_modules/nuxt/dist/app/composables/ssr')['prerenderRoutes']>
+    readonly printBlankSheet: UnwrapRef<typeof import('../../composables/useBlankChecklist')['printBlankSheet']>
     readonly provide: UnwrapRef<typeof import('vue')['provide']>
     readonly proxyRefs: UnwrapRef<typeof import('vue')['proxyRefs']>
     readonly reactive: UnwrapRef<typeof import('vue')['reactive']>

@@ -263,6 +263,14 @@ async function onWoSaved(w: WorkOrder) {
   await Promise.all([refreshResults(), refreshWos()])
 }
 
+// Blank checklists to fill in by hand
+const blankMenu = computed(() => blankSheets(templates.value ?? []).map((s) => ({
+  label: s.label,
+  onSelect: () => {
+    actionError.value = printBlankSheet(s, allItems.value ?? []) ? null : "The browser blocked the print window. Allow pop-ups for this site and try again."
+  },
+})))
+
 // /inspections?open=12 opens that inspection; ?new=1 starts one (with &asset=ID to pick the machine).
 onMounted(() => {
   const q = route.query
@@ -281,7 +289,12 @@ onMounted(() => {
         <h1 class="font-display text-2xl font-semibold leading-tight sm:text-[1.75rem]">{{ headline }}</h1>
         <p v-if="subline" class="mt-0.5 text-sm text-ink-2">{{ subline }}</p>
       </div>
-      <UButton icon="i-heroicons-plus" @click="start()">Start an inspection</UButton>
+      <div class="flex flex-wrap gap-2">
+        <UDropdownMenu v-if="blankMenu.length" :items="blankMenu" :content="{ align: 'end' }">
+          <UButton icon="i-heroicons-printer" variant="outline" color="neutral">Print a blank checklist</UButton>
+        </UDropdownMenu>
+        <UButton icon="i-heroicons-plus" @click="start()">Start an inspection</UButton>
+      </div>
     </div>
 
     <div class="mb-3 flex gap-5 border-b border-rule" role="tablist" aria-label="View">
