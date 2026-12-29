@@ -1,9 +1,11 @@
+from datetime import date
 from typing import Optional, Sequence
 
 from sqlalchemy import func
 from sqlmodel import Session, select
 
 from crud.inventory import _apply_transaction
+from crud.maintenance import record_service_from_work_order
 from schema.models import (
     ReactivityStats,
     ReactivityTrendMonth,
@@ -11,6 +13,7 @@ from schema.models import (
     TransactionType,
     WorkOrder,
     WorkOrderPart,
+    WorkOrderStatus,
 )
 from utils.utils import clean_update_payload
 
@@ -18,6 +21,14 @@ from utils.utils import clean_update_payload
 def _next_work_order_id(session: Session) -> int:
     max_id = session.exec(select(func.max(WorkOrder.work_order_id))).first()
     return max(max_id or 0, 999) + 1
+
+
+def _pm_service(work_order: WorkOrder) -> tuple[Optional[int], Optional[date]]:
+    """The PM schedule this work order has serviced and when, or (None, None) if it hasn't."""
+    done = work_order.status in (WorkOrderStatus.completed, WorkOrderStatus.closed)
+    if done and work_order.asset_pm_id and work_order.date_completed:
+        return work_order.asset_pm_id, work_order.date_completed
+    return None, None
 
 
 # ------------------------------------------------------------------
@@ -109,6 +120,11 @@ def get_work_order(session: Session, work_order_id: int) -> Optional[WorkOrder]:
 def add_work_order(session: Session, work_order: WorkOrder) -> WorkOrder:
     work_order.work_order_id = _next_work_order_id(session)
     session.add(work_order)
+    session.flush()
+    session.refresh(work_order)  # dates sent as text come back as dates
+    pm_id, done_on = _pm_service(work_order)
+    if pm_id and done_on:
+        record_service_from_work_order(session, pm_id, done_on)
     session.commit()
     session.refresh(work_order)
     return work_order
@@ -120,9 +136,17 @@ def update_work_order(
     db_work_order: Optional[WorkOrder] = session.get(WorkOrder, work_order_id)
     if db_work_order is None:
         return None
+    service_before = _pm_service(db_work_order)
     for key, value in clean_update_payload(data.model_dump(exclude_unset=True)).items():
         setattr(db_work_order, key, value)
     session.add(db_work_order)
+    session.flush()
+    session.refresh(db_work_order)  # dates sent as text come back as dates
+    pm_id, done_on = service = _pm_service(db_work_order)
+    # Only when this save finished the job or changed when it was done, not on every later edit
+    if pm_id and done_on and service != service_before:
+        previously = service_before[1] if service_before[0] == pm_id else None
+        record_service_from_work_order(session, pm_id, done_on, previously)
     session.commit()
     session.refresh(db_work_order)
     return db_work_order
