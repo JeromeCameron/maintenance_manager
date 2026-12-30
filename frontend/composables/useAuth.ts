@@ -4,6 +4,7 @@ interface AuthUser {
   role: "admin" | "user" | "moderator"
   firstname: string
   lastname: string
+  show_your_day?: boolean
 }
 
 export const useAuth = () => {
@@ -47,6 +48,7 @@ export const useAuth = () => {
       role: res.role,
       firstname: res.firstname,
       lastname: res.lastname,
+      show_your_day: res.show_your_day,
     }
     justSignedIn.value = true
   }
@@ -85,6 +87,7 @@ export const useAuth = () => {
         role: me.role,
         firstname: me.firstname,
         lastname: me.lastname,
+        show_your_day: me.show_your_day,
       }
     } catch {
       token.value = null

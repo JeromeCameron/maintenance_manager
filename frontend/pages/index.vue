@@ -3,7 +3,7 @@ import type { Asset, WorkOrder, Downtime, AssetPM, Location } from "~/types"
 import type { AndonGroup, AttentionItem } from "~/types/dashboard"
 
 const { get } = useApi()
-const { show: showYourDay } = useYourDay()
+const { show: showYourDay, enabled: yourDayOn } = useYourDay()
 const colorMode = useColorMode()
 const isDark = computed(() => colorMode.value === "dark")
 
@@ -285,7 +285,7 @@ function openAsset(id: string) {
           {{ headline.first }}
           <span class="block text-xl font-medium text-ink-2">{{ headline.second }}</span>
         </h1>
-        <UButton variant="outline" color="neutral" size="sm" icon="i-heroicons-eye" class="mt-3" @click="showYourDay">Your day</UButton>
+        <UButton v-if="yourDayOn" variant="outline" color="neutral" size="sm" icon="i-heroicons-eye" class="mt-3" @click="showYourDay">Your day</UButton>
       </div>
       <dl class="shrink-0 lg:text-right">
         <dt class="sr-only">Unplanned downtime this month</dt>

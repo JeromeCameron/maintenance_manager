@@ -4,6 +4,7 @@ import type { Asset, AssetPM, PmPlans, Task, WorkOrder } from "~/types"
  * "Your day": what the signed-in person has due. It opens by itself at the first sign-in of
  * the day and from the dashboard's button. This browser remembers when it was last shown,
  * and which tasks were on it, so tasks given to them since can be marked new.
+ * An admin can switch it off for a person in Users.
  */
 export interface YourDayRow { key: string; title: string; detail: string; when: string; late: boolean; isNew?: boolean; to: string }
 export interface YourDaySection { key: string; label: string; rows: YourDayRow[]; more: string; to: string }
@@ -16,6 +17,7 @@ interface Seen { day: string; tasks: number[]; fresh: number[] }
 export function useYourDay() {
   const { get } = useApi()
   const { user, isAdmin } = useAuth()
+  const enabled = computed(() => !!user.value && user.value.show_your_day !== false)
   const open = useState("your_day_open", () => false)
   const justSignedIn = useState("your_day_signed_in", () => false)
   const sections = useState<YourDaySection[]>("your_day_sections", () => [])
@@ -99,6 +101,7 @@ export function useYourDay() {
   async function showAfterSignIn() {
     if (!justSignedIn.value || !user.value) return
     justSignedIn.value = false
+    if (!enabled.value) return
     if (readSeen()?.day === woTodayIso()) return
     try {
       const markSeen = await load()
@@ -118,5 +121,5 @@ export function useYourDay() {
     finally { loading.value = false }
   }
 
-  return { open, justSignedIn, sections, loading, failed, show, showAfterSignIn }
+  return { enabled, open, justSignedIn, sections, loading, failed, show, showAfterSignIn }
 }

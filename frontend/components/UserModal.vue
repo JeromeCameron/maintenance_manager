@@ -22,7 +22,7 @@ const [{ data: users }, { data: tasks }] = await Promise.all([
 const currentId = ref<number | null>(null)
 const isCreate = computed(() => currentId.value == null)
 const isMe = computed(() => currentId.value != null && currentId.value === me.value?.user_id)
-const form = ref<Partial<User>>({ role: "user", active: true })
+const form = ref<Partial<User>>({ role: "user", active: true, show_your_day: true })
 const original = ref<Partial<User>>({})
 const settingPassword = ref(false)
 const password = ref("")
@@ -52,7 +52,7 @@ watch([open, () => props.userId], ([isOpen, id]) => {
   password.value = ""
   currentId.value = id ?? null
   settingPassword.value = id == null
-  if (id == null) { form.value = { role: "user", active: true }; original.value = { ...form.value } }
+  if (id == null) { form.value = { role: "user", active: true, show_your_day: true }; original.value = { ...form.value } }
   else load(id)
 }, { immediate: true })
 
@@ -96,6 +96,7 @@ async function save() {
     if (password.value) body.password = password.value
     else delete (body as Partial<User>).password
     const saved = isCreate.value ? await create(body) : await update(currentId.value!, body)
+    if (isMe.value && me.value) me.value = { ...me.value, show_your_day: saved.show_your_day }
     emit("saved", saved)
     open.value = false
   } catch (e) {
@@ -166,6 +167,15 @@ const segBase = "cursor-pointer border-l border-rule px-3 py-1 text-sm transitio
                 label="Can sign in"
                 :description="isMe ? 'You can\'t switch off your own sign-in.' : form.active === false ? 'Their account and history stay, but they can\'t sign in.' : 'Switch this off when someone leaves, rather than deleting them.'"
                 @update:model-value="(v: boolean) => (form.active = v)"
+              />
+            </div>
+
+            <div class="mt-4">
+              <USwitch
+                :model-value="form.show_your_day !== false" :disabled="!isAdmin"
+                label="Show Your day at sign-in"
+                description="A summary of their tasks and the services due, once a day. Switching it off also takes its button off their dashboard."
+                @update:model-value="(v: boolean) => (form.show_your_day = v)"
               />
             </div>
 

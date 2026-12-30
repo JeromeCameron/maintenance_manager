@@ -420,6 +420,7 @@ export interface User {
   email: string
   password: string
   active: boolean
+  show_your_day?: boolean
 }
 
 // ── Custom Report Builder ──────────────────────────────────────

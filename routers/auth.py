@@ -22,6 +22,7 @@ class TokenResponse(BaseModel):
     role: str
     firstname: str
     lastname: str
+    show_your_day: bool
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -55,6 +56,7 @@ async def login(
         role=user.role,
         firstname=user.firstname,
         lastname=user.lastname,
+        show_your_day=user.show_your_day,
     )
 
 

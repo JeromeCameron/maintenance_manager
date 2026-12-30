@@ -208,6 +208,7 @@ class User(SQLModel, table=True):
     email: str = Field(unique=True)
     password: str
     active: bool = Field(default=True)
+    show_your_day: bool = Field(default=True)  # the "Your day" summary at sign-in
     first_login: Optional[datetime] = Field(default=None)
     last_login: Optional[datetime] = Field(default=None)
 
@@ -228,6 +229,7 @@ class UserRead(BaseModel):
     role: UserRole
     email: str
     active: bool
+    show_your_day: bool = True
     first_login: Optional[datetime] = None
     last_login: Optional[datetime] = None
 
