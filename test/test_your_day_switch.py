@@ -1,13 +1,16 @@
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 import utils.cache as cache
 from auth.rate_limit import limiter
 from crud.user import add_user
 from main import app
 from schema.database import get_session
-from schema.models import User, UserRole
+from schema.models import ActivityAction, ActivityLog, User, UserRole
+from utils.utils import now_local
 
 PASSWORD = "made-up-for-tests"
 
@@ -52,3 +55,21 @@ def test_on_until_an_admin_switches_it_off(client):
 def test_only_admins_can_change_it(client):
     ana, auth = sign_in(client, "ana")
     assert client.put(f"/api/users/{ana['user_id']}", json={"show_your_day": False}, headers=auth).status_code == 403
+
+
+def test_only_the_first_sign_in_of_the_day_counts(client, session):
+    assert sign_in(client, "ana")[0]["first_today"] is True  # tablet
+    assert sign_in(client, "ana")[0]["first_today"] is False  # then phone
+    assert sign_in(client, "boss")[0]["first_today"] is True  # someone else's doesn't count
+
+    # The next day it starts again
+    for log in session.exec(select(ActivityLog).where(ActivityLog.action == ActivityAction.login)).all():
+        log.timestamp = now_local().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(minutes=1)
+        session.add(log)
+    session.commit()
+    assert sign_in(client, "ana")[0]["first_today"] is True
+
+
+def test_a_wrong_password_does_not_use_it_up(client):
+    assert client.post("/api/auth/login", data={"username": "ana", "password": "wrong"}).status_code == 401
+    assert sign_in(client, "ana")[0]["first_today"] is True

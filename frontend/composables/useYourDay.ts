@@ -1,9 +1,9 @@
 import type { Asset, AssetPM, PmPlans, Task, WorkOrder } from "~/types"
 
 /**
- * "Your day": what the signed-in person has due. It opens by itself at the first sign-in of
- * the day and from the button in the top bar. This browser remembers when it was last shown,
- * and which tasks were on it, so tasks given to them since can be marked new.
+ * "Your day": what the signed-in person has due. It opens by itself at their first sign-in of
+ * the day, on whichever device that is, and from the button in the top bar. This browser
+ * remembers when it last showed it and which tasks were on it, so tasks given to them since can be marked new.
  * An admin can switch it off for a person in Users.
  */
 export interface YourDayRow { key: string; title: string; detail: string; when: string; late: boolean; isNew?: boolean; to: string }
@@ -97,7 +97,7 @@ export function useYourDay() {
     }
   }
 
-  /** After a sign-in: shows it unless it's been shown today or there's nothing on it. */
+  /** After the first sign-in of the day: shows it unless it's been shown today or there's nothing on it. */
   async function showAfterSignIn() {
     if (!justSignedIn.value || !user.value) return
     justSignedIn.value = false

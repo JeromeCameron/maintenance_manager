@@ -9,7 +9,7 @@ from auth.rate_limit import limiter
 from auth.security import create_access_token, verify_password
 from schema.database import get_session
 from schema.models import User
-from utils.activity_log import record_login, record_logout
+from utils.activity_log import record_login, record_logout, signed_in_today
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
@@ -23,6 +23,7 @@ class TokenResponse(BaseModel):
     firstname: str
     lastname: str
     show_your_day: bool
+    first_today: bool  # their first sign-in today, on any device
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -46,6 +47,7 @@ async def login(
         record_login(session, None, success=False, ip=ip, username_attempted=form_data.username)
         raise _invalid  # same 401 — avoids leaking whether the account exists
 
+    first_today = not signed_in_today(session, user)
     record_login(session, user, success=True, ip=ip)
     token = create_access_token({"sub": str(user.id), "role": user.role})
     return TokenResponse(
@@ -57,6 +59,7 @@ async def login(
         firstname=user.firstname,
         lastname=user.lastname,
         show_your_day=user.show_your_day,
+        first_today=first_today,
     )
 
 

@@ -12,7 +12,7 @@ from contextvars import ContextVar
 from typing import Optional
 
 from sqlalchemy import event, inspect
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from schema.models import (
     ActivityAction,
@@ -37,6 +37,7 @@ from schema.models import (
     User,
     WorkOrder,
 )
+from utils.utils import now_local
 
 # Line-item/junction/derived tables (WorkOrderPart, StockTransaction,
 # SupplierCategoryLink, AssetScores, InspectionResult, ...) are deliberately
@@ -192,6 +193,18 @@ def record_login(
     )
     session.add(log)
     session.commit()
+
+
+def signed_in_today(session: Session, user: User) -> bool:
+    """Whether they've already signed in today, on any device."""
+    midnight = now_local().replace(hour=0, minute=0, second=0, microsecond=0)
+    return session.exec(
+        select(ActivityLog.id)
+        .where(ActivityLog.actor_user_id == user.id)
+        .where(ActivityLog.action == ActivityAction.login)
+        .where(ActivityLog.timestamp >= midnight)
+        .limit(1)
+    ).first() is not None
 
 
 def record_logout(session: Session, user: User, ip: Optional[str] = None) -> None:

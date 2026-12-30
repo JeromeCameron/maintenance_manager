@@ -20,7 +20,7 @@ export const useAuth = () => {
 
   const user = useState<AuthUser | null>("auth_user", () => null)
 
-  const justSignedIn = useState("your_day_signed_in", () => false) // read by useYourDay
+  const justSignedIn = useState("your_day_signed_in", () => false) // the first sign-in today, read by useYourDay
 
   const isAuthenticated = computed(() => !!token.value)
   const isAdmin = computed(() => user.value?.role === "admin")
@@ -32,7 +32,7 @@ export const useAuth = () => {
     form.append("username", username)
     form.append("password", password)
 
-    const res = await $fetch<AuthUser & { access_token: string }>(
+    const res = await $fetch<AuthUser & { access_token: string; first_today: boolean }>(
       `${apiBase}/auth/login`,
       {
         method: "POST",
@@ -50,7 +50,7 @@ export const useAuth = () => {
       lastname: res.lastname,
       show_your_day: res.show_your_day,
     }
-    justSignedIn.value = true
+    justSignedIn.value = res.first_today
   }
 
   /** Signs out. reason "idle" tells the sign-in page to say why; the current page is kept to return to. */
