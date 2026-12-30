@@ -155,9 +155,16 @@ async function persist(patch: Partial<Issue> = {}): Promise<Issue | null> {
   } finally { saving.value = false }
 }
 
+const attachments = ref<{ sendWaiting: (id: number) => Promise<boolean> } | null>(null)
+const sending = ref(false)
 async function saveAndClose() {
   if (!isCreate.value && !dirty.value) { open.value = false; return }
-  if (await persist()) open.value = false
+  const result = await persist()
+  if (!result) return
+  sending.value = true
+  // If a file couldn't be added, stay open so its message can be read
+  const sent = await attachments.value?.sendWaiting(result.id!).finally(() => { sending.value = false })
+  if (sent !== false) open.value = false
 }
 async function setStatus(status: Issue["status"]) {
   await persist({ status })
@@ -262,6 +269,11 @@ const segOff = "text-ink-2 hover:text-ink"
               </UFormField>
             </div>
 
+            <section class="mt-5 border-t border-rule pt-3" aria-labelledby="iss-files-heading">
+              <h3 id="iss-files-heading" class="mb-2 text-[13px] text-ink-2">Photos and files</h3>
+              <Attachments :id="currentId" ref="attachments" owner="issue_id" />
+            </section>
+
             <section v-if="sameMachine.length" class="mt-5 border-t border-rule pt-3" aria-labelledby="iss-same-heading">
               <h3 id="iss-same-heading" class="text-[13px] text-ink-2">Also waiting on {{ machine(form.asset_id) }}</h3>
               <ul class="mt-1 text-sm">
@@ -277,7 +289,7 @@ const segOff = "text-ink-2 hover:text-ink"
           </div>
 
           <footer v-if="confirmingDelete" class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-rule bg-down/10 px-5 py-3">
-            <p class="text-sm">Delete this issue? It can't be recovered. Dismissing keeps a record.</p>
+            <p class="text-sm">Delete this issue and its photos? They can't be recovered. Dismissing keeps a record.</p>
             <div class="flex gap-2">
               <UButton variant="ghost" color="neutral" @click="confirmingDelete = false">Keep it</UButton>
               <UButton color="error" :loading="deleting" @click="confirmDelete">Delete issue</UButton>
@@ -288,8 +300,8 @@ const segOff = "text-ink-2 hover:text-ink"
             <span v-else />
             <div class="flex gap-2">
               <UButton variant="ghost" color="neutral" @click="open = false">Cancel</UButton>
-              <UButton v-if="isCreate" :loading="saving" @click="saveAndClose">Report issue</UButton>
-              <UButton v-else :variant="dirty ? 'solid' : 'outline'" :color="dirty ? 'primary' : 'neutral'" :loading="saving" @click="saveAndClose">{{ dirty ? "Save changes" : "Done" }}</UButton>
+              <UButton v-if="isCreate" :loading="saving || sending" @click="saveAndClose">Report issue</UButton>
+              <UButton v-else :variant="dirty ? 'solid' : 'outline'" :color="dirty ? 'primary' : 'neutral'" :loading="saving || sending" @click="saveAndClose">{{ dirty ? "Save changes" : "Done" }}</UButton>
             </div>
           </footer>
         </template>

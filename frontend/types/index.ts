@@ -386,6 +386,23 @@ export interface Task {
   invoice_id?: number
 }
 
+/** A photo or file on one work order, issue, machine or invoice. */
+export type AttachmentOwner = "work_order_id" | "issue_id" | "asset_id" | "invoice_id"
+export interface Attachment {
+  id: number
+  file_name: string
+  content_type: string
+  size: number
+  uploaded_at: string
+  uploaded_by?: number | null
+  uploaded_by_name?: string | null
+  thumbnail?: string | null
+  work_order_id?: number | null
+  issue_id?: number | null
+  asset_id?: string | null
+  invoice_id?: number | null
+}
+
 /** Raising PM work orders each morning: the settings, and what the next run would raise. */
 export interface AutoPmSettings { enabled: boolean; notice_days: number }
 export interface AutoPmStatus extends AutoPmSettings {

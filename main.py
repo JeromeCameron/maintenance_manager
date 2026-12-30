@@ -10,6 +10,7 @@ from auth.dependencies import admin_on_write, get_current_user, write_on_write
 from auth.rate_limit import limiter
 from routers.asset import asset_model_router, asset_scores_router, asset_shift_history_router
 from routers.asset import router as asset_router
+from routers.attachments import router as attachment_router
 from routers.auth import router as auth_router
 from routers.commodity_rates import router as commodity_rate_router
 from routers.depot import router as depot_router
@@ -125,6 +126,7 @@ app.include_router(stock_transaction_router, dependencies=[Depends(write_on_writ
 app.include_router(po_router, dependencies=[Depends(write_on_write)])
 app.include_router(invoice_router, dependencies=[Depends(write_on_write)])
 app.include_router(task_router, dependencies=[Depends(write_on_write)])
+app.include_router(attachment_router, dependencies=[Depends(write_on_write)])
 
 app.include_router(pm_automation_router, dependencies=[Depends(admin_on_write)])
 app.include_router(commodity_rate_router, dependencies=[Depends(admin_on_write)])

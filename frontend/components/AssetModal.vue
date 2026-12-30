@@ -59,7 +59,8 @@ const scoreFields = [
 // ── State ──────────────────────────────────────────────────────
 const original = ref<Asset | null>(null)
 const form = ref<Partial<Asset>>({})
-const activeTab = ref<"overview" | "performance" | "history" | "criticality">("overview")
+const activeTab = ref<"overview" | "performance" | "history" | "files" | "criticality">("overview")
+const fileCount = ref(0)
 const loadingAsset = ref(false)
 const loadError = ref<string | null>(null)
 
@@ -577,7 +578,7 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
               </div>
             </div>
             <footer v-if="confirmingDelete" class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-rule bg-down/10 px-5 py-3">
-              <p class="text-sm">Delete {{ original.asset_id }}? Its record can't be recovered.</p>
+              <p class="text-sm">Delete {{ original.asset_id }}? Its record can't be recovered, and its photos and files go with it.</p>
               <div class="flex gap-2">
                 <UButton variant="ghost" color="neutral" @click="confirmingDelete = false">Keep asset</UButton>
                 <UButton color="error" :loading="deleting" @click="confirmDelete">Delete asset</UButton>
@@ -601,6 +602,7 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
                   { value: 'overview', label: 'Overview', meta: '' },
                   { value: 'performance', label: 'Performance', meta: '' },
                   { value: 'history', label: 'History', meta: String(timeline.length) },
+                  { value: 'files', label: 'Photos and files', meta: fileCount ? String(fileCount) : '' },
                   { value: 'criticality', label: 'Criticality', meta: scoreTotal == null ? 'Not scored' : `${scoreTotal} of 12` },
                 ] as const"
                 :key="t.value"
@@ -616,6 +618,11 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
             <p v-if="recordError" class="shrink-0 bg-down/10 px-5 py-2 text-[13px] text-down" role="alert">{{ recordError }}</p>
 
             <div class="min-h-0 flex-1 overflow-y-auto">
+
+              <!-- Photos and files (kept loaded, so the tab can show how many there are) -->
+              <div v-show="activeTab === 'files'" class="px-5 py-4">
+                <Attachments :id="original.asset_id ?? null" v-model:count="fileCount" owner="asset_id" />
+              </div>
 
               <!-- Overview -->
               <div v-if="activeTab === 'overview'" class="grid grid-cols-1 gap-x-7 gap-y-6 px-5 py-5 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
@@ -720,7 +727,7 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
               </div>
 
               <!-- Criticality -->
-              <div v-else class="px-5 py-5">
+              <div v-else-if="activeTab === 'criticality'" class="px-5 py-5">
                 <div class="mb-5 flex flex-wrap items-end justify-between gap-4">
                   <div v-if="scoresData || editingScores" class="flex items-end gap-6">
                     <div>

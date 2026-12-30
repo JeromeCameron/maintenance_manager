@@ -20,6 +20,7 @@ from schema.models import (
     Asset,
     AssetModel,
     AssetPM,
+    Attachment,
     Budget,
     CostCentre,
     Downtime,
@@ -58,6 +59,7 @@ TRACKED_MODELS = {
     PmPlans,
     AssetPM,
     Inspection,
+    Attachment,
     User,
 }
 

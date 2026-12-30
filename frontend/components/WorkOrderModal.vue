@@ -64,7 +64,8 @@ const loading = ref(false)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
 const error = ref<string | null>(null)
-const tab = ref<"details" | "parts" | "notes">("details")
+const tab = ref<"details" | "parts" | "files" | "notes">("details")
+const fileCount = ref(0)
 // Declared before the opening watcher below, which resets them
 const completing = ref(false)
 const completeDraft = ref<{ date: string; hours: number | null }>({ date: "", hours: null })
@@ -506,22 +507,29 @@ const segOff = "text-ink-2 hover:text-ink"
           </div>
 
           <!-- Tabs -->
-          <div class="flex shrink-0 gap-5 border-b border-rule px-5 text-sm" role="tablist">
+          <div class="flex shrink-0 gap-5 overflow-x-auto overflow-y-hidden border-b border-rule px-5 text-sm" role="tablist">
             <button
               v-for="t in [
                 { key: 'details', label: 'Details' },
                 { key: 'parts', label: parts.length ? `Parts ${parts.length}${partsTotal > 0 ? `, ${money(partsTotal)}` : ''}` : 'Parts' },
+                { key: 'files', label: fileCount && !isCreate ? `Photos and files ${fileCount}` : 'Photos and files' },
                 { key: 'notes', label: 'Notes' },
               ]"
               :key="t.key"
               type="button"
               role="tab"
               :aria-selected="tab === t.key"
-              class="-mb-px cursor-pointer border-b-2 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan"
+              class="cursor-pointer whitespace-nowrap border-b-2 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan"
               :class="tab === t.key ? 'border-ink text-ink' : 'border-transparent text-ink-2 hover:text-ink'"
               @click="tab = t.key as typeof tab"
             >{{ t.label }}</button>
           </div>
+
+          <!-- Photos and files (kept loaded, so the tab can show how many there are) -->
+          <div v-if="!isCreate" v-show="tab === 'files'" class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <Attachments :id="currentId" v-model:count="fileCount" owner="work_order_id" />
+          </div>
+          <p v-else-if="tab === 'files'" class="px-5 py-12 text-center text-sm text-ink-2">Create the work order first, then add its photos and files.</p>
 
           <!-- Details -->
           <div v-if="tab === 'details'" class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
@@ -707,7 +715,7 @@ const segOff = "text-ink-2 hover:text-ink"
           </div>
 
           <!-- Notes -->
-          <div v-else class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          <div v-else-if="tab === 'notes'" class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             <UFormField label="Notes">
               <UTextarea v-model="form.notes" :rows="10" autoresize placeholder="What was found, what was done, anything the next person should know" class="w-full" />
             </UFormField>
@@ -717,7 +725,7 @@ const segOff = "text-ink-2 hover:text-ink"
 
           <!-- Footer -->
           <footer v-if="confirmingDelete" class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-rule bg-down/10 px-5 py-3">
-            <p class="text-sm">Delete WO {{ currentId }}? It can't be recovered.</p>
+            <p class="text-sm">Delete WO {{ currentId }}? It can't be recovered, and its photos and files go with it.</p>
             <div class="flex gap-2">
               <UButton variant="ghost" color="neutral" @click="confirmingDelete = false">Keep it</UButton>
               <UButton color="error" :loading="deleting" @click="confirmDelete">Delete work order</UButton>

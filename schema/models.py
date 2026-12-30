@@ -975,6 +975,53 @@ class CommodityRate(SQLModel, table=True):
     notes: Optional[str] = Field(default=None, sa_type=Text)
 
 
+# ------------- Attachments ----------------------- #
+class Attachment(SQLModel, table=True):
+    """A photo or file on one work order, issue, machine or invoice. Kept in the database so its
+    backup includes them. List with crud.attachments, which leaves ``data`` out of the query."""
+
+    __table_args__ = (
+        CheckConstraint(
+            "(CASE WHEN work_order_id IS NULL THEN 0 ELSE 1 END)"
+            " + (CASE WHEN issue_id IS NULL THEN 0 ELSE 1 END)"
+            " + (CASE WHEN asset_id IS NULL THEN 0 ELSE 1 END)"
+            " + (CASE WHEN invoice_id IS NULL THEN 0 ELSE 1 END) = 1",
+            name="ck_attachment_one_owner",
+        ),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    file_name: str
+    content_type: str
+    size: int
+    data: bytes
+    thumbnail: Optional[bytes] = Field(default=None)
+    uploaded_at: datetime = Field(default_factory=now_local)
+    uploaded_by: Optional[int] = Field(default=None, foreign_key="user.id", ondelete="SET NULL")
+
+    work_order_id: Optional[int] = Field(
+        default=None, foreign_key="workorder.work_order_id", ondelete="CASCADE", index=True
+    )
+    issue_id: Optional[int] = Field(default=None, foreign_key="issue.id", ondelete="CASCADE", index=True)
+    asset_id: Optional[str] = Field(default=None, foreign_key="asset.asset_id", ondelete="CASCADE", index=True)
+    invoice_id: Optional[int] = Field(default=None, foreign_key="invoice.id", ondelete="CASCADE", index=True)
+
+
+class AttachmentRead(SQLModel):
+    id: int
+    file_name: str
+    content_type: str
+    size: int
+    uploaded_at: datetime
+    uploaded_by: Optional[int] = None
+    uploaded_by_name: Optional[str] = None
+    thumbnail: Optional[str] = None  # a data: address, photos only
+    work_order_id: Optional[int] = None
+    issue_id: Optional[int] = None
+    asset_id: Optional[str] = None
+    invoice_id: Optional[int] = None
+
+
 # ------------- App settings ----------------------- #
 class AppSetting(SQLModel, table=True):
     key: str = Field(primary_key=True)

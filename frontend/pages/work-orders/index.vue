@@ -8,13 +8,15 @@ const { getAll: getAssets } = useAssets()
 const { getAll: getSuppliers } = useSuppliers()
 const { getAll: getLocations } = useLocations()
 const { getAll: getUsers } = useUsers()
+const { getInvoicedWorkOrders } = useAttachments()
 
-const [{ data: workOrders, refresh }, { data: assets }, { data: suppliers }, { data: locations }, { data: users }] = await Promise.all([
+const [{ data: workOrders, refresh }, { data: assets }, { data: suppliers }, { data: locations }, { data: users }, { data: invoiced, refresh: refreshInvoiced }] = await Promise.all([
   useAsyncData("work-orders", () => getAll()),
   useAsyncData("assets", () => getAssets()),
   useAsyncData("suppliers-select", () => getSuppliers()),
   useAsyncData("locations-select", () => getLocations()),
   useAsyncData("users-select", () => getUsers()),
+  useAsyncData("invoiced-work-orders", () => getInvoicedWorkOrders().catch(() => [] as number[])),
 ])
 
 // ── Lookups ────────────────────────────────────────────────────
@@ -295,7 +297,10 @@ watch(() => [route.query.open, route.query.status], ([o, s]) => { if (o || s) op
               @click="openRecord(r.id)"
             >
               <span class="font-display">{{ r.id }}</span>
-              <span class="min-w-0 truncate"><span class="text-ink">{{ r.title }}</span><span class="text-[12px]">, {{ r.sub }}</span></span>
+              <span class="flex min-w-0 items-center gap-2">
+                <span class="min-w-0 truncate"><span class="text-ink">{{ r.title }}</span><span class="text-[12px]">, {{ r.sub }}</span></span>
+                <span v-if="r.wo.status === 'completed' && invoiced?.includes(r.id)" class="shrink-0 rounded-[3px] bg-run/15 px-1.5 text-[12px] text-ink" title="Its invoice has a file, so it's ready to close">Invoice in</span>
+              </span>
               <span class="hidden truncate md:block">{{ [r.assignee, r.supplier].filter(Boolean).join(", ") }}</span>
               <span class="text-right" :class="toneClass[r.right.tone]">{{ r.right.text }}</span>
             </button>
@@ -322,6 +327,6 @@ watch(() => [route.query.open, route.query.status], ([o, s]) => { if (o || s) op
       </div>
     </div>
 
-    <WorkOrderModal v-model:open="showModal" :work-order-id="modalId" @saved="refresh()" @deleted="refresh()" />
+    <WorkOrderModal v-model:open="showModal" :work-order-id="modalId" @saved="refresh(); refreshInvoiced()" @deleted="refresh()" />
   </div>
 </template>
