@@ -4,19 +4,18 @@
 team's own deck; change the look there. The figures come from ``weekly_deck_data``.
 Points only a person can write (the headline, other issues, action items) are empty
 placeholders: PowerPoint shows their prompts while editing and hides them in the slide
-show. Charts are native, so they can be edited in PowerPoint.
+show. Charts are drawn from shapes, each chart one group, because native charts lose their
+styling in Quick Look, Keynote and phone previews.
 """
 
 import io
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Optional, Sequence
 
 from pptx import Presentation
-from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
-from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_MARKER_STYLE, XL_TICK_LABEL_POSITION, XL_TICK_MARK
 from pptx.enum.dml import MSO_LINE
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
@@ -25,7 +24,7 @@ from pptx.oxml.ns import nsdecls, qn
 from pptx.util import Inches, Pt
 from sqlmodel import Session
 
-from utils.utils import today_local
+from utils.utils import last_day_of_month, today_local
 from utils.weekly_deck_data import (
     AVAILABILITY_TARGET,
     CAUSE_DAYS,
@@ -48,6 +47,8 @@ INK = RGBColor(0x1B, 0x21, 0x26)
 GREY = RGBColor(0x66, 0x70, 0x77)
 LINE = RGBColor(0xDD, 0xE2, 0xE6)
 TINT = RGBColor(0xF5, 0xF8, 0xF9)
+PALE_BLUE = RGBColor(0xB5, 0xE4, 0xF8)
+PALE_ORANGE = RGBColor(0xFA, 0xD6, 0xB8)
 WHITE = RGBColor(0xFF, 0xFF, 0xFF)
 FONT = "Arial"
 
@@ -84,6 +85,10 @@ def change(now: Optional[float], before: Optional[float], unit: str = "", places
         return "Same as the week before"
     step = " points" if unit == "%" else unit
     return f"{'Up' if now > before else 'Down'} {abs(now - before):.{places}f}{step} from {before:.{places}f}{unit}"
+
+
+def ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 < n % 100 < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
 def shorten(text: str, limit: int) -> str:
@@ -125,25 +130,27 @@ def block(slide, x, y, w, h, color, name, rounding: Optional[float] = None):
     return box
 
 
-def card(slide, x, y, w, h, number, label, note, color=BLUE, size=30):
-    """A white card with a soft shadow: a big number, what it is, and what to compare it with."""
-    box = block(slide, x, y, w, h, WHITE, label, 0.14)
-    box._element.spPr.append(parse_xml(
-        f'<a:effectLst {nsdecls("a")}><a:outerShdw blurRad="190500" dist="63500" dir="5400000" algn="t" rotWithShape="0">'
-        '<a:srgbClr val="1B2126"><a:alpha val="15000"/></a:srgbClr></a:outerShdw></a:effectLst>'
-    ))
-    for old in box._element.spPr.findall(qn("a:effectLst"))[:-1]:
-        box._element.spPr.remove(old)
-    text(slide, x + 0.22, y, w - 0.32, h, (number, size, color, "bold"), (label, 12.5, GREEN, "bold"), (note, 11, GREY), anchor=MSO_ANCHOR.MIDDLE)
+def card(slide, x, y, w, h, number, label, note, color=BLUE, size=30, graphic=None):
+    """A light card: a big number, what it is, and what to compare it with.
+
+    ``graphic(group, right, middle)`` draws a small picture of the figure in the top right corner.
+    """
+    box = block(slide, x, y, w, h, TINT, label, 0.12)
+    box.line.color.rgb, box.line.width = LINE, Pt(0.75)
+    text(slide, x + 0.2, y, w - 0.3, h, (number, size, color, "bold"), (label, 12.5, GREEN, "bold"), (note, 11, GREY), anchor=MSO_ANCHOR.MIDDLE)
+    if graphic:
+        graphic(drawing(slide, f"{label}: {number}. {note}"), x + w - 0.2, y + 0.45)
 
 
 def stat(slide, x, y, w, number, label, color=BLUE, size=30):
     text(slide, x, y, w, 0.85, (number, size, color, "bold"), (label, 12, GREEN, "bold"))
 
 
-def rule(slide, x1, y, x2, color=LINE):
-    line = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y), Inches(x2), Inches(y))
-    line.line.color.rgb, line.line.width = color, Pt(0.75)
+def rule(slide, x1, y, x2, color=LINE, width=0.75, dash=False, y2=None):
+    line = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y), Inches(x2), Inches(y if y2 is None else y2))
+    line.line.color.rgb, line.line.width = color, Pt(width)
+    if dash:
+        line.line.dash_style = MSO_LINE.DASH
 
 
 def table(slide, x, y, widths: Sequence[float], head: Sequence[str], rows: Sequence[Sequence], row_h=0.45, right=(), size=12.5, total=False):
@@ -181,42 +188,83 @@ def chart_heading(slide, x, y, w, title, note):
     text(slide, x, y, w, 0.5, (title, 14, INK, "bold"), (note, 11, GREY))
 
 
-def add_chart(slide, kind, x, y, w, h, data, value_format, low=None, high=None, step=None):
-    """A chart with light gridlines and quiet axes, the same on every slide."""
-    chart = slide.shapes.add_chart(kind, Inches(x), Inches(y), Inches(w), Inches(h), data).chart
-    chart.font.size, chart.font.name = Pt(11), FONT
-    chart.font.color.rgb = GREY
-    chart.has_title = chart.has_legend = False
-    category, value = chart.category_axis, chart.value_axis
-    category.format.line.color.rgb = LINE
-    category.major_tick_mark = value.major_tick_mark = XL_TICK_MARK.NONE
-    category.has_major_gridlines = False
-    value.has_major_gridlines = True
-    value.major_gridlines.format.line.color.rgb = LINE
-    value.major_gridlines.format.line.width = Pt(0.75)
-    value.format.line.fill.background()
-    value.tick_labels.number_format, value.tick_labels.number_format_is_linked = value_format, False
-    if low is not None:
-        value.minimum_scale = low
-    if high is not None:
-        value.maximum_scale = high
-    if step is not None:
-        value.major_unit = step
-    return chart
+def drawing(slide, description: str):
+    """A group to draw a chart in, so it moves as one, with words for screen readers."""
+    group = slide.shapes.add_group_shape()
+    group.name = "Chart"
+    group._element.nvGrpSpPr.cNvPr.set("descr", description)
+    return group
 
 
-def point_label(point, words, position, color=INK, size=11):
-    label = point.data_label
-    label.position = position
-    frame = label.text_frame
-    frame.text = words
-    style(frame.paragraphs[0].runs[0], size, color, True)
+def shade_under(slide, points: Sequence[tuple[float, float]], base: float, color) -> None:
+    """A soft fill between a line and its axis. Viewers that skip custom shapes just leave it out."""
+    spots = [(Inches(x), Inches(y)) for x, y in [*points, (points[-1][0], base), (points[0][0], base)]]
+    path = slide.shapes.build_freeform(*spots[0], scale=1.0)
+    path.add_line_segments(spots[1:], close=True)
+    shape = path.convert_to_shape()
+    shape.shadow.inherit = False
+    shape.line.fill.background()
+    shape.fill.solid()
+    solid = shape._element.spPr.find(qn("a:solidFill"))
+    solid.addprevious(parse_xml(
+        f'<a:gradFill {nsdecls("a")} rotWithShape="1"><a:gsLst>'
+        f'<a:gs pos="0"><a:srgbClr val="{color}"><a:alpha val="32000"/></a:srgbClr></a:gs>'
+        f'<a:gs pos="100000"><a:srgbClr val="{color}"><a:alpha val="3000"/></a:srgbClr></a:gs>'
+        '</a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>'
+    ))
+    shape._element.spPr.remove(solid)
 
 
-def scale(top: float) -> tuple[float, float]:
-    """A round axis maximum with room for labels, and its gridline step."""
-    step = next(s for s in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000) if top * 1.12 / s <= 5)
-    return step * max(1, -(-top * 1.12 // step)), step
+def dot(slide, x, y, size, color, ring: Optional[RGBColor] = None):
+    mark = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(x - size / 2), Inches(y - size / 2), Inches(size), Inches(size))
+    mark.fill.solid()
+    mark.fill.fore_color.rgb = color
+    mark.shadow.inherit = False
+    if ring is None:
+        mark.line.fill.background()
+    else:
+        mark.line.color.rgb, mark.line.width = ring, Pt(1.75)
+    return mark
+
+
+def column(slide, x, base, w, h, color):
+    """An upright bar, rounded at the top and square where it stands."""
+    h = max(h, 0.015)
+    if h > 0.12:
+        block(slide, x, base - h, w, h, color, "Bar", 0.05)
+        block(slide, x, base - h + 0.06, w, h - 0.06, color, "Bar")
+    else:
+        block(slide, x, base - h, w, h, color, "Bar")
+
+
+def meter(slide, x, y, w, share, color, track=LINE, thick=0.12):
+    """A horizontal bar on a track, centred on ``y``."""
+    block(slide, x, y - thick / 2, w, thick, track, "Track", thick / 2)
+    if share > 0:
+        long = max(w * min(share, 1), 0.03)
+        block(slide, x, y - thick / 2, long, thick, color, "Bar", min(thick, long) / 2)
+
+
+def gauge(share: float, color, target: Optional[float] = None, rest=LINE):
+    """A card graphic: a bar filled to ``share``, with a mark at the target."""
+    def draw(slide, right, middle):
+        w = 0.95
+        meter(slide, right - w, middle, w, share, color, rest, 0.15)
+        if target is not None:
+            rule(slide, right - w + w * target, middle - 0.13, right - w + w * target, INK, 1.5, y2=middle + 0.13)
+    return draw
+
+
+def versus(before: Optional[float], now: Optional[float], color=BLUE):
+    """A card graphic: two bars, the earlier figure in grey beside this one."""
+    def draw(slide, right, middle):
+        top = max(before or 0, now or 0)
+        base = middle + 0.3
+        for i, (value, shade) in enumerate([(before, LINE), (now, color)]):
+            if value is not None and top:
+                column(slide, right - 0.5 + i * 0.27, base, 0.22, 0.58 * value / top, shade)
+        rule(slide, right - 0.56, base, right + 0.04, GREY)
+    return draw
 
 
 class Deck:
@@ -251,7 +299,7 @@ def corner(slide, words):
 
 def pill(slide, x, y, w, words, color):
     frame = block(slide, x, y, w, 0.42, color, words, 0.21).text_frame
-    frame.margin_top = frame.margin_bottom = 0
+    frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
     frame.vertical_anchor = MSO_ANCHOR.MIDDLE
     frame.paragraphs[0].alignment = PP_ALIGN.CENTER
     run = frame.paragraphs[0].add_run()
@@ -297,19 +345,21 @@ def summary(deck: Deck, f: WeeklyFigures) -> None:
     ever = "" if f.repair_ever is None else f"All time {f.repair_ever:.1f} hr"
     if f.repair_ever is not None and f.repair_ever_before is not None and round(f.repair_ever, 1) != round(f.repair_ever_before, 1):
         ever += f", {'down' if f.repair_ever < f.repair_ever_before else 'up'} from {f.repair_ever_before:.1f}"
+    good = BLUE if on_target else RED
+    pm_color = BLUE if pm is None or pm >= PM_TARGET else ORANGE
     cards = [
-        (pct(value), "Equipment Availability", change(value, f.week_before.availability, "%"), BLUE if on_target else RED),
-        (f"{f.week.unplanned:.1f} hr", "Unplanned Downtime", change(f.week.unplanned, f.week_before.unplanned, " hr"), BLUE),
-        (pct(pm, 0), "PM Compliance", f"{PM_TARGET}% target, {late} of {f.pm_total} overdue", BLUE if pm is None or pm >= PM_TARGET else ORANGE),
-        ("–" if f.repair_week is None else f"{f.repair_week:.1f} hr", "Average Repair Time (MTTR)", ever, BLUE),
-        (f"{f.open_work_orders}", "Open Work Orders", change(f.open_work_orders, f.open_work_orders_before, "", 0), BLUE),
-        (f"{f.completed}", "Work Orders Completed", f"{f.raised} raised in the week", BLUE),
-        (f"{checks}", "Inspections Done", f"{f.inspections_passed} passed, {f.inspections_failed} failed", BLUE),
-        (f"{f.week_loss.bales:,.0f}", "Est. Bales Lost", f"Worth about ${f.week_loss.value:,.0f} USD", BLUE),
+        (pct(value), "Equipment Availability", change(value, f.week_before.availability, "%"), good, value is not None and gauge(value / 100, good, AVAILABILITY_TARGET / 100)),
+        (f"{f.week.unplanned:.1f} hr", "Unplanned Downtime", change(f.week.unplanned, f.week_before.unplanned, " hr"), BLUE, versus(f.week_before.unplanned, f.week.unplanned)),
+        (pct(pm, 0), "PM Compliance", f"{PM_TARGET}% target, {late} of {f.pm_total} overdue", pm_color, pm is not None and gauge(pm / 100, pm_color, PM_TARGET / 100)),
+        ("–" if f.repair_week is None else f"{f.repair_week:.1f} hr", "Average Repair Time (MTTR)", ever, BLUE, None),
+        (f"{f.open_work_orders}", "Open Work Orders", change(f.open_work_orders, f.open_work_orders_before, "", 0), BLUE, versus(f.open_work_orders_before, f.open_work_orders)),
+        (f"{f.completed}", "Work Orders Completed", f"{f.raised} raised in the week", BLUE, None),
+        (f"{checks}", "Inspections Done", f"{f.inspections_passed} passed, {f.inspections_failed} failed", BLUE, checks and gauge(f.inspections_passed / checks, LIME, rest=RED)),
+        (f"{f.week_loss.bales:,.0f}", "Est. Bales Lost", f"Worth about ${f.week_loss.value:,.0f} USD", BLUE, None),
     ]
     w, gap, h = 2.8, 0.2033, 1.45
-    for i, (number, label, note, shade) in enumerate(cards):
-        card(slide, LEFT + (i % 4) * (w + gap), 2.4 + (i // 4) * (h + gap), w, h, number, label, note, shade)
+    for i, (number, label, note, shade, graphic) in enumerate(cards):
+        card(slide, LEFT + (i % 4) * (w + gap), 2.4 + (i // 4) * (h + gap), w, h, number, label, note, shade, graphic=graphic)
 
     above = sum(v >= AVAILABILITY_TARGET for _, v in f.sites)
     lines = [(f"{f.end:%B} so far: availability is above target at {above} of {len(f.sites)} locations.", 14, INK, "bold")]
@@ -321,6 +371,7 @@ def summary(deck: Deck, f: WeeklyFigures) -> None:
     frame = text(slide, LEFT, 5.8, WIDTH, 1.0, *lines)
     for para in frame.paragraphs[1:]:
         para.space_before = Pt(5)
+    footnote(slide, f"In the small charts, grey bars are the week before, dark marks are the {AVAILABILITY_TARGET}% targets, and inspections show passed in green and failed in red.")
 
 
 def stoppages(deck: Deck, f: WeeklyFigures) -> None:
@@ -337,7 +388,11 @@ def stoppages(deck: Deck, f: WeeklyFigures) -> None:
         ]
         for s in f.stoppages[:MAX_ROWS]
     ]
-    table(slide, LEFT, 1.65, [1.5, 1.55, 4.66, 1.85, 0.75, 1.5], ["Depot", "Equipment", "What happened", "Cause", "Hours", "Back in use"], rows, min(0.6, 4.15 / (len(rows) + 1)), right=(4,))
+    row_h = min(0.6, 4.15 / (len(rows) + 1))
+    table(slide, LEFT, 1.65, [1.5, 1.55, 4.66, 1.85, 0.75, 1.5], ["Depot", "Equipment", "What happened", "Cause", "Hours", "Back in use"], rows, row_h, right=(4,))
+    top = 1.65 + row_h * (len(rows) + 1) + 0.25
+    if 5.8 - top >= 0.6 + 0.3 * len(rows):  # only when the table leaves room
+        week_strip(slide, top, f.stoppages[:MAX_ROWS], f)
     y = 6.0
     for i, (number, label) in enumerate([
         (f"{n}", "Stoppages"), (f"{f.week.unplanned:.1f} hr", "Unplanned"), (f"{f.week.planned:.1f} hr", "Planned work"),
@@ -348,50 +403,117 @@ def stoppages(deck: Deck, f: WeeklyFigures) -> None:
     footnote(slide, more + "Hours are only the ones a machine was due to run, Sunday to Saturday.")
 
 
+def week_strip(slide, y, shown: Sequence, f: WeeklyFigures) -> None:
+    """Sunday to Saturday, with a bar for when each machine was down."""
+    text(slide, LEFT, y, WIDTH, 0.25, ("WHEN THEY WERE DOWN", 12, GREEN, "bold"))
+    g = drawing(slide, "When each machine was down, Sunday to Saturday: " + "; ".join(
+        f"{s.asset} from {day(s.began.date())} to {'now' if s.ended is None else day(s.ended.date())}" for s in shown))
+    x, w, lane = LEFT + 1.58, RIGHT - LEFT - 1.58, 0.3
+    top, slot = y + 0.55, w / 7
+    bottom = top + lane * len(shown)
+    for i in range(7):
+        d = f.start + timedelta(days=i)
+        if i % 2 == 0:
+            block(g, x + i * slot, top, slot, bottom - top, TINT, "Day")
+        text(g, x + i * slot, top - 0.25, slot, 0.22, (f"{d:%a} {d.day}", 11, GREY), align=PP_ALIGN.CENTER)
+    opens, week = datetime.combine(f.start, time(0, 0)), timedelta(days=7)
+    for i, s in enumerate(shown):
+        middle = top + lane * (i + 0.5)
+        text(g, LEFT + 0.08, middle - lane / 2, 1.45, lane, (shorten(s.asset, 18), 12, INK, "bold"), anchor=MSO_ANCHOR.MIDDLE)
+        a = min(max((s.began - opens) / week, 0), 1)
+        b = 1 if s.ended is None else min(max((s.ended - opens) / week, a), 1)
+        color = GREY if s.planned else RED if s.ended is None else ORANGE
+        long = max((b - a) * w, 0.14)
+        block(g, min(x + a * w, x + w - long), middle - 0.07, long, 0.14, color, s.asset, 0.07)
+    key = RIGHT
+    for words, color, wide in (("Planned work", GREY, 1.1), ("Back in use", ORANGE, 1.2), ("Still down", RED, 1.1)):
+        key -= wide
+        dot(g, key, y + 0.125, 0.11, color)
+        text(g, key + 0.12, y, wide - 0.12, 0.25, (words, 11, GREY), anchor=MSO_ANCHOR.MIDDLE)
+
+
 def performance(deck: Deck, f: WeeklyFigures) -> None:
     slide = deck.slide("Maintenance", "Maintenance Performance")
     values = [None if p.availability is None else round(p.availability, 1) for _, p in f.months]
     low = max(0, int(min([v for v in values if v is not None] + [AVAILABILITY_TARGET]) // 10 * 10 - 10))
     chart_heading(slide, LEFT, 1.6, 9.0, "Combined Availability, Last 12 Months", f"% of scheduled hours. The scale starts at {low}%.")
-    data = CategoryChartData()
-    data.categories = [f"{m:%b %y}" for m, _ in f.months]
-    data.add_series("Availability", values)
-    data.add_series("Target", [AVAILABILITY_TARGET] * len(values))
-    chart = add_chart(slide, XL_CHART_TYPE.LINE_MARKERS, LEFT - 0.1, 2.1, 9.3, 2.85, data, '0"%"', low, 100, 5)
-    line, target = chart.plots[0].series
-    line.smooth, target.smooth = True, False
-    line.format.line.color.rgb, line.format.line.width = GREEN, Pt(2.75)
-    line.marker.style, line.marker.size = XL_MARKER_STYLE.CIRCLE, 8
-    line.marker.format.fill.solid()
-    line.marker.format.fill.fore_color.rgb = GREEN
-    line.marker.format.line.color.rgb = WHITE
-    target.marker.style = XL_MARKER_STYLE.NONE
-    target.format.line.color.rgb, target.format.line.width, target.format.line.dash_style = ORANGE, Pt(1.75), MSO_LINE.DASH
     known = [i for i, v in enumerate(values) if v is not None]
+    g = drawing(slide, "Availability by month: " + ", ".join(f"{m:%b %y} {pct(v)}" for (m, _), v in zip(f.months, values)) + f". Target {AVAILABILITY_TARGET}%.")
+    x1, x2, y1, y2 = LEFT + 0.45, 8.95, 2.35, 4.6
+    slot = (x2 - x1) / len(values)
+
+    def spot(i, v):
+        return x1 + (i + 0.5) * slot, y2 - (v - low) / (100 - low) * (y2 - y1)
+
+    step = 5 if 100 - low <= 25 else 10 if 100 - low <= 60 else 20
+    for v in range(low, 101, step):
+        y = spot(0, v)[1]
+        rule(g, x1, y, x2, GREY if v == low else LINE)
+        text(g, LEFT, y - 0.1, 0.38, 0.2, (f"{v}%", 10.5, GREY), align=PP_ALIGN.RIGHT, anchor=MSO_ANCHOR.MIDDLE)
+    for i, (m, _) in enumerate(f.months):
+        text(g, x1 + i * slot, y2 + 0.07, slot, 0.2, (f"{m:%b %y}" if i == 0 or m.month == 1 else f"{m:%b}", 10.5, GREY), align=PP_ALIGN.CENTER)
+    goal = spot(0, AVAILABILITY_TARGET)[1]
+    rule(g, x1, goal, x2, ORANGE, 1.5, dash=True)
+    text(g, x2 + 0.08, goal - 0.18, 0.75, 0.36, ("Target", 10.5, GREY), (f"{AVAILABILITY_TARGET}%", 11, INK, "bold"), anchor=MSO_ANCHOR.MIDDLE)
+    runs: list[list[int]] = []  # a month with no figure breaks the line
+    for i in known:
+        if runs and runs[-1][-1] == i - 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    for run in (r for r in runs if len(r) > 1):
+        line = [spot(i, values[i]) for i in run]
+        shade_under(g, line, y2, GREEN)
+        for (xa, ya), (xb, yb) in zip(line, line[1:]):
+            rule(g, xa, ya, xb, GREEN, 2.5, y2=yb)
     if known:  # label the latest month and the worst one; the axis carries the rest
-        for i in {known[-1], min(known, key=lambda i: values[i])}:
-            point_label(line.points[i], f"{values[i]:.1f}%", XL_LABEL_POSITION.BELOW)
-        point_label(target.points[0], f"{AVAILABILITY_TARGET}% target", XL_LABEL_POSITION.BELOW, ORANGE)
+        worst, last = min(known, key=lambda i: values[i]), known[-1]
+        for i in known:
+            dot(g, *spot(i, values[i]), 0.17 if i in (worst, last) else 0.12, GREEN, WHITE)
+        for i in {worst, last}:
+            x, y = spot(i, values[i])
+            text(g, x - 0.4, y + 0.1 if i == worst else y - 0.32, 0.8, 0.22, (f"{values[i]:.1f}%", 12, INK, "bold"), align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
 
     out = f.asset_counts.get("out_of_service", 0)
     active, retired = f.asset_counts.get("operational", 0) + f.asset_counts.get("maintenance", 0), f.asset_counts.get("retired", 0)
-    for i, (number, label, color) in enumerate([
-        (active + out + retired, "Assets", BLUE), (active, "Active assets", BLUE), (out, "Out of service", RED if out else BLUE), (retired, "Retired", GREY),
-    ]):
-        stat(slide, 10.7, 1.6 + i * 0.88, 1.9, f"{number}", label, color)
+    parts = [(active, "Active assets", BLUE), (out, "Out of service", RED), (retired, "Retired", RGBColor(0xB4, 0xBC, 0xC2))]
+    total = active + out + retired
+    g = drawing(slide, f"{count(total, 'asset')}: " + ", ".join(f"{n} {label.lower()}" for n, label, _ in parts))
+    x, w = 10.6, RIGHT - 10.6
+    text(g, x, 1.6, w, 0.85, (f"{total}", 30, BLUE, "bold"), ("Assets", 12, GREEN, "bold"))
+    held = [(n, color) for n, _, color in parts if n]
+    room, at = w - 0.03 * (len(held) - 1), x
+    for n, color in held:
+        block(g, at, 2.6, room * n / total, 0.22, color, "Share of assets", 0.04)
+        at += room * n / total + 0.03
+    for i, (n, label, color) in enumerate(parts):
+        y = 3.25 + i * 0.52
+        dot(g, x + 0.07, y, 0.14, color)
+        text(g, x + 0.27, y - 0.2, 0.5, 0.4, (f"{n}", 18, RED if color is RED and n else INK, "bold"), anchor=MSO_ANCHOR.MIDDLE)
+        text(g, x + 0.75, y - 0.2, w - 0.75, 0.4, (label, 12, GREY), anchor=MSO_ANCHOR.MIDDLE)
 
-    text(slide, LEFT, 5.1, WIDTH, 0.25, (f"AVAILABILITY BY DEPOT, {f.end:%b %Y}".upper(), 12, GREEN, "bold"))
+    text(slide, LEFT, 5.1, 5, 0.25, (f"AVAILABILITY BY DEPOT, {f.end:%b %Y}".upper(), 12, GREEN, "bold"))
     if f.sites:
         w = WIDTH / len(f.sites)
         for i, (name, value) in enumerate(f.sites):
             color = RED if value < AVAILABILITY_TARGET else INK
             text(slide, LEFT + i * w, 5.4, w - 0.08, 0.6, (f"{value:.1f}%" if value < 99.95 else "100%", 17, color, "bold"), (name.split("(")[0], 11, GREY))
-        text(slide, LEFT, 6.15, WIDTH, 0.25, ("NOTEWORTHY PERFORMANCE", 12, GREEN, "bold"))
+        # A dot on a line, not a bar, because the line doesn't start at zero
+        floor = max(0, min(80, int(min(v for _, v in f.sites) // 10 * 10)))
+        g = drawing(slide, "Availability by depot: " + ", ".join(f"{name} {value:.1f}%" for name, value in f.sites))
+        for i, (_, value) in enumerate(f.sites):
+            x, y, long = LEFT + i * w + 0.05, 6.0, w - 0.3
+            rule(g, x, y, x + long, LINE, 3)
+            tick = x + long * (AVAILABILITY_TARGET - floor) / (100 - floor)
+            rule(g, tick, y - 0.07, tick, ORANGE, 1.5, y2=y + 0.07)
+            dot(g, x + long * (value - floor) / (100 - floor), y, 0.14, RED if value < AVAILABILITY_TARGET else GREEN, WHITE)
+        text(slide, 7.0, 5.1, RIGHT - 7.0, 0.25, (f"Each line runs from {floor}% to 100%, with a mark at the {AVAILABILITY_TARGET}% target", 10.5, GREY), align=PP_ALIGN.RIGHT)
+        text(slide, LEFT, 6.22, WIDTH, 0.25, ("NOTEWORTHY PERFORMANCE", 12, GREEN, "bold"))
         name, value = f.sites[0]
         words = f"{name} – {f.site_year[name]:.1f}% on average over 12 months, {value:.1f}% in {f.end:%B} so far."
         if f.out_of_service:
             words += f" Out of service: {', '.join(f.out_of_service)}."
-        text(slide, LEFT, 6.43, WIDTH, 0.3, (shorten(words, 125), 12.5, INK, "bold"))
+        text(slide, LEFT, 6.49, WIDTH, 0.3, (shorten(words, 125), 12.5, INK, "bold"))
     footnote(slide, f"Availability is to {day(f.end)}. Asset counts are as of {day(f.made)}.")
 
 
@@ -399,59 +521,68 @@ def downtime(deck: Deck, f: WeeklyFigures) -> None:
     slide = deck.slide("Downtime summary", "Downtime – Unplanned")
     corner(slide, f"{f.month.unplanned:.1f} hrs. {f.end:%b %y}")
     split = 7.35
-    chart_heading(slide, LEFT, 1.6, 6.3, "12-Month Downtime Trend", "Unplanned hours lost each month")
-    hours = [round(p.unplanned, 1) for _, p in f.months]
-    top, step = scale(max(hours + [1]))
-    data = CategoryChartData()
-    data.categories = [f"{m:%b}" for m, _ in f.months]
-    data.add_series("Unplanned hours", hours)
-    chart = add_chart(slide, XL_CHART_TYPE.COLUMN_CLUSTERED, LEFT - 0.1, 2.1, 6.45, 3.05, data, '#,##0', 0, top, step)
-    plot = chart.plots[0]
-    plot.gap_width = 45
-    plot.has_data_labels = True
-    labels = plot.data_labels
-    labels.number_format, labels.number_format_is_linked = "#,##0", False
-    labels.position = XL_LABEL_POSITION.OUTSIDE_END
-    labels.font.size, labels.font.bold, labels.font.color.rgb = Pt(11), True, INK
-    fill = plot.series[0].format.fill
-    fill.solid()
-    fill.fore_color.rgb = BLUE
+    partial = f.end != last_day_of_month(f.end)
+    chart_heading(slide, LEFT, 1.6, 6.3, "12-Month Downtime Trend", "Unplanned hours lost each month" + (f". {f.end:%B} is up to the {ordinal(f.end.day)}." if partial else ""))
+    hours = [p.unplanned for _, p in f.months]
+    whole = hours[:-1] if partial else hours
+    average = sum(whole) / len(whole)
+    g = drawing(slide, "Unplanned hours by month: " + ", ".join(f"{m:%b} {h:,.0f}" for (m, _), h in zip(f.months, hours)) + f". Average of full months {average:,.0f}.")
+    x1, x2, y1, y2 = LEFT, 6.25, 2.5, 4.8
+    slot, tall = (x2 - x1) / len(hours), (y2 - y1) / max(*hours, 1)
+    level = y2 - average * tall
+    rule(g, x1, level, x2, GREY, 1.25, dash=True)
+    text(g, x2 + 0.08, level - 0.2, 0.75, 0.4, ("Average", 10.5, GREY), (f"{average:,.0f} hr", 11, INK, "bold"), anchor=MSO_ANCHOR.MIDDLE)
+    for i, ((m, _), h) in enumerate(zip(f.months, hours)):
+        x, latest = x1 + i * slot, i == len(hours) - 1
+        column(g, x + (slot - 0.3) / 2, y2, 0.3, h * tall, BLUE if latest else PALE_BLUE)
+        # White behind the number keeps the average line from running through it
+        plate = block(g, x + 0.02, y2 - h * tall - 0.24, slot - 0.04, 0.2, WHITE, "Label")
+        plate.text_frame.margin_left = plate.text_frame.margin_right = plate.text_frame.margin_top = plate.text_frame.margin_bottom = 0
+        plate.text_frame.word_wrap, plate.text_frame.vertical_anchor = False, MSO_ANCHOR.MIDDLE
+        para = plate.text_frame.paragraphs[0]
+        para.alignment = PP_ALIGN.CENTER
+        run = para.add_run()
+        run.text = f"{h:,.0f}"
+        style(run, 11, INK, latest)
+        text(g, x, y2 + 0.07, slot, 0.2, (f"{m:%b}", 11, INK if latest else GREY, *(["bold"] if latest else [])), align=PP_ALIGN.CENTER)
+    rule(g, x1, y2, x2, GREY)
 
     total = sum(h for _, h in f.causes)
     chart_heading(slide, split, 1.6, RIGHT - split, "Failure Drivers", f"Unplanned hours by cause, last {CAUSE_DAYS} days")
     if total:
         shown = f.causes[:6]
-        top, step = scale(shown[0][1] * 1.25)  # room for the label beside the longest bar
-        data = CategoryChartData()
-        data.categories = [name.capitalize() for name, _ in shown]
-        data.add_series("Unplanned hours", [round(h, 1) for _, h in shown])
-        chart = add_chart(slide, XL_CHART_TYPE.BAR_CLUSTERED, split - 0.1, 2.1, RIGHT - split + 0.1, 3.05, data, '#,##0', 0, top, step)
-        chart.category_axis.reverse_order = True
-        chart.value_axis.tick_label_position = XL_TICK_LABEL_POSITION.NONE
-        chart.value_axis.has_major_gridlines = False
-        chart.category_axis.tick_labels.font.size, chart.category_axis.tick_labels.font.color.rgb = Pt(12), INK
-        plot = chart.plots[0]
-        plot.gap_width = 45
-        series = plot.series[0]
-        series.format.fill.solid()
-        series.format.fill.fore_color.rgb = ORANGE
-        for i, (_, h) in enumerate(shown):
-            point_label(series.points[i], f"{h:,.0f} hr, {f'{h / total:.0%}' if h / total >= 0.01 else '<1%'}", XL_LABEL_POSITION.OUTSIDE_END)
+        g = drawing(slide, "Unplanned hours by cause: " + ", ".join(f"{name} {h:,.0f}" for name, h in shown))
+        for i, (name, h) in enumerate(shown):
+            y = 2.5 + i * 0.45
+            text(g, split, y - 0.2, 1.75, 0.4, (shorten(name.capitalize(), 22), 12, INK), anchor=MSO_ANCHOR.MIDDLE)
+            meter(g, split + 1.8, y, 1.95, h / shown[0][1], ORANGE if i < 3 else PALE_ORANGE, TINT, 0.18)
+            text(g, split + 3.8, y - 0.2, 0.75, 0.4, (f"{h:,.0f} hr", 12, INK, "bold"), align=PP_ALIGN.RIGHT, anchor=MSO_ANCHOR.MIDDLE)
+            text(g, split + 4.6, y - 0.2, RIGHT - split - 4.6, 0.4, (f"{h / total:.0%}" if h / total >= 0.01 else "<1%", 12, GREY), align=PP_ALIGN.RIGHT, anchor=MSO_ANCHOR.MIDDLE)
     else:
         text(slide, split, 2.5, RIGHT - split, 0.4, (f"Nothing lost in the last {CAUSE_DAYS} days.", 14, INK, "bold"))
 
     text(slide, LEFT, 5.4, 6.3, 0.25, (f"TOP OFFENDING ASSETS, {f.end:%b %Y}".upper(), 12, GREEN, "bold"))
-    lines = [(f"{a} | {where} | {h:.1f} hr from {count(n, 'stoppage')}", 12.5, INK, "bold") for a, where, h, n in f.offenders[:3]]
-    frame = text(slide, LEFT, 5.72, 6.3, 0.95, *(lines or [("None this month.", 12.5, INK)]))
-    for para in frame.paragraphs[1:]:
-        para.space_before = Pt(4)
+    if f.offenders:
+        g = drawing(slide, "Top offending assets: " + ", ".join(f"{a}, {where}, {h:.1f} hours" for a, where, h, _ in f.offenders[:3]))
+    else:
+        text(slide, LEFT, 5.72, 6.3, 0.3, ("None this month.", 12.5, INK))
+    for i, (a, where, h, n) in enumerate(f.offenders[:3]):
+        y = 5.87 + i * 0.33
+        name = text(g, LEFT, y - 0.15, 2.85, 0.3, (shorten(a, 22), 12.5, INK, "bold"), anchor=MSO_ANCHOR.MIDDLE)
+        run = name.paragraphs[0].add_run()
+        run.text = f"  {where}"
+        style(run, 11, GREY)
+        meter(g, LEFT + 2.9, y, 1.45, h / f.offenders[0][2], BLUE, TINT, 0.14)
+        text(g, LEFT + 4.4, y - 0.15, 0.8, 0.3, (f"{h:.1f} hr", 12, INK, "bold"), align=PP_ALIGN.RIGHT, anchor=MSO_ANCHOR.MIDDLE)
+        text(g, LEFT + 5.3, y - 0.15, 1.0, 0.3, (count(n, "stoppage"), 11, GREY), anchor=MSO_ANCHOR.MIDDLE)
     stops = sum(n for *_, n in f.offenders)
     average = f.month.unplanned / stops if stops else None
     share = f"{sum(h for _, h in f.causes[:3]) / total:.0%}" if total else "–"
+    block(slide, split, 5.4, RIGHT - split, 1.2, TINT, "Panel", 0.12)
     for i, (number, label) in enumerate([
         (f"{stops}", f"Stoppages in {f.end:%b}"), ("–" if average is None else f"{average:.1f} hr", "Avg. per stoppage"), (share, "From top 3 causes"),
     ]):
-        stat(slide, split + i * 1.8, 5.55, 1.75, number, label, size=26)
+        stat(slide, split + 0.2 + i * 1.7, 5.67, 1.65, number, label, size=26)
     footnote(slide, f"To {day(f.end)}. {f.month_before_name} was {f.month_before.unplanned:.1f} hr in full. Planned work isn't included.")
 
 
@@ -540,30 +671,39 @@ def budget(deck: Deck, f: WeeklyFigures) -> None:
     rows = [r for r in f.spend if r.budget] + [t]
     top, row_h = 3.05, min(0.355, 3.25 / (len(rows) + 1))
     widths = [2.2, 1.3, 1.4, 1.5, 2.3, 1.5, 1.61]
-    table(
-        slide, LEFT, top, widths, ["Depot", "PO value", "Invoice value", "Full-year budget", "Budget utilisation", "Variance", "To date"],
+    head = ["Depot", "PO value", "Invoice value", "Full-year budget", "Budget utilisation", "Variance", "To date"]
+    lines = [
         [
-            [
-                r.name if r is not t else "Total", money(r.ordered), money(r.invoiced), money(r.budget), "", variance(r),
-                (f"{money(r.invoiced - r.to_date)} ahead", RED) if r.ahead else "Within budget",
-            ]
-            for r in rows
-        ], row_h, right=(1, 2, 3), size=12, total=True,
-    )
-    x, track = LEFT + sum(widths[:4]) + 0.35, 1.25
-    for i, r in enumerate(rows):
-        y = top + (i + 1) * row_h
-        used = r.invoiced / r.budget
-        block(slide, x, y + row_h / 2 - 0.06, track, 0.12, LINE, f"{r.name} budget", 0.06)
-        if used > 0.02:
-            block(slide, x, y + row_h / 2 - 0.06, max(track * min(used, 1), 0.12), 0.12, RED if r.ahead else BLUE, f"{r.name} used", 0.06)
-        text(slide, x + track + 0.1, y, 0.6, row_h, (f"{used:.1%}", 12, INK, *(["bold"] if r is t else [])), anchor=MSO_ANCHOR.MIDDLE)
+            r.name if r is not t else "Total", money(r.ordered), money(r.invoiced), money(r.budget), "", variance(r),
+            (f"{money(r.invoiced - r.to_date)} ahead", RED) if r.ahead else "Within budget",
+        ]
+        for r in rows
+    ]
+    # Drawn rather than a table: some viewers stretch table rows, which would leave the bars behind
+    block(slide, LEFT, top + len(rows) * row_h, WIDTH, row_h, TINT, "Total row")
+    track = 1.25
+    for i, line in enumerate([head, *lines]):
+        y, x = top + i * row_h, LEFT
+        for c, (value, wide) in enumerate(zip(line, widths)):
+            words, color = value if isinstance(value, tuple) else (value, INK if i else GREY)
+            pad = 0.35 if c == 4 else 0.08
+            if words:
+                bold = ["bold"] if i in (0, len(rows)) or c == 0 or color is RED else []
+                text(slide, x + pad, y, wide - pad - 0.08, row_h, (words, 12, color, *bold), align=PP_ALIGN.RIGHT if c in (1, 2, 3) else PP_ALIGN.LEFT, anchor=MSO_ANCHOR.MIDDLE)
+            x += wide
+        rule(slide, LEFT, y + row_h, RIGHT, LINE if i else GREY)
+        if i:
+            r, x, y = rows[i - 1], LEFT + sum(widths[:4]) + 0.35, y + row_h / 2
+            meter(slide, x, y, track, r.invoiced / r.budget, RED if r.ahead else BLUE, LINE)
+            planned = x + track * min(r.to_date / r.budget, 1)
+            rule(slide, planned, y - 0.1, planned, INK, 1.25, y2=y + 0.1)
+            text(slide, x + track + 0.1, y - row_h / 2, 0.6, row_h, (f"{r.invoiced / r.budget:.1%}", 12, INK, *(["bold"] if r is t else [])), anchor=MSO_ANCHOR.MIDDLE)
     if f.lines_ahead:
         parts = [f"{where} {purpose[0].lower() + purpose[1:]} by {money(over)}" for purpose, where, over in f.lines_ahead[:3]]
         more = f", and {len(f.lines_ahead) - 3} more" if len(f.lines_ahead) > 3 else ""
         text(slide, LEFT, 6.5, WIDTH, 0.3, (f"Ahead of budget to date: {', '.join(parts)}{more}.", 13, RED, "bold"), anchor=MSO_ANCHOR.MIDDLE)
     stray = [r for r in f.spend if not r.budget and (r.invoiced or r.ordered)]
-    note = f"To {day(f.end)}. Variance is the full-year budget less invoices. To date compares invoices with the budget planned by now."
+    note = f"To {day(f.end)}. Variance is full-year budget less invoices. The dark mark on each bar is the budget planned by now."
     if stray:
         loose = [f"{money(sum(getattr(r, k) for r in stray))} {k}" for k in ("invoiced", "ordered") if sum(getattr(r, k) for r in stray)]
         note += f" Total includes {' and '.join(loose)} with no GL line."
