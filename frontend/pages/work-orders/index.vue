@@ -84,10 +84,17 @@ const rows = computed<Row[]>(() => (workOrders.value ?? []).map((wo) => {
 type View = "open" | "late" | "waiting" | "done"
 const view = ref<View>("open")
 const search = ref("")
+const statusFilter = ref<string | null>(null)
 const typeFilter = ref<string | null>(null)
 const priorityFilter = ref<string | null>(null)
 const siteFilter = ref<number | null>(null)
 
+// Jobs stay completed until their invoice arrives and they're closed. That's the usual one to look for, so it's first.
+const statusOptions = [
+  { label: "All statuses", value: null },
+  { label: "Completed, not closed", value: "completed" },
+  ...Object.entries(woStatusLabel).filter(([value]) => value !== "completed").map(([value, label]) => ({ label, value })),
+]
 const typeOptions = [{ label: "All types", value: null }, ...Object.entries(woTypeLabel).map(([value, label]) => ({ label, value }))]
 const priorityOptions = [{ label: "All priorities", value: null }, ...["High", "Medium", "Low"].map((p) => ({ label: p, value: p }))]
 const siteOptions = computed(() => [
@@ -100,12 +107,25 @@ function matches(r: Row) {
   const a = assetById.value.get(r.wo.asset_id ?? "")
   const text = [String(r.id), r.wo.description, r.wo.asset_id, a?.alias, r.supplier, r.assignee].filter(Boolean).join(" ").toLowerCase()
   return (!q || text.includes(q))
+    && (!statusFilter.value || r.wo.status === statusFilter.value)
     && (!typeFilter.value || r.wo.typ === typeFilter.value)
     && (!priorityFilter.value || r.wo.priority === priorityFilter.value)
     && (siteFilter.value == null || a?.location_id === siteFilter.value)
 }
 const filtered = computed(() => rows.value.filter(matches))
 const isOpen = (r: Row) => !WO_DONE.includes(r.wo.status)
+
+const inView = (v: View, status: string) =>
+  v === "done" ? WO_DONE.includes(status) : v === "waiting" ? WO_WAITING.includes(status) : !WO_DONE.includes(status)
+// Keep the view and the status from ruling each other out.
+function pickStatus(status: string | null) {
+  statusFilter.value = status
+  if (status && !inView(view.value, status)) view.value = WO_DONE.includes(status) ? "done" : "open"
+}
+function pickView(v: View) {
+  view.value = v
+  if (statusFilter.value && !inView(v, statusFilter.value)) statusFilter.value = null
+}
 
 const chips = computed(() => {
   const f = filtered.value
@@ -153,14 +173,15 @@ const doneMonths = computed(() => {
   for (const m of months) m.rows.sort((x, y) => (y.doneDay?.getTime() ?? 0) - (x.doneDay?.getTime() ?? 0) || y.id - x.id)
   return months
 })
-const searching = computed(() => !!search.value.trim() || !!typeFilter.value || !!priorityFilter.value || siteFilter.value != null)
+const searching = computed(() => !!search.value.trim() || !!statusFilter.value || !!typeFilter.value || !!priorityFilter.value || siteFilter.value != null)
 const visibleMonths = computed(() => searching.value ? doneMonths.value : doneMonths.value.slice(0, monthsShown.value))
 const nextMonth = computed(() => searching.value ? null : doneMonths.value[monthsShown.value] ?? null)
-watch([view, search, typeFilter, priorityFilter, siteFilter], () => { monthsShown.value = 1 })
+watch([view, search, statusFilter, typeFilter, priorityFilter, siteFilter], () => { monthsShown.value = 1 })
 
 const nothingShown = computed(() => !openGroups.value.length && !visibleMonths.value.length)
 function clearFilters() {
   search.value = ""
+  statusFilter.value = null
   typeFilter.value = null
   priorityFilter.value = null
   siteFilter.value = null
@@ -199,7 +220,7 @@ onMounted(() => {
           :aria-pressed="view === c.value"
           class="cursor-pointer rounded-[4px] border px-2.5 py-1 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan"
           :class="view === c.value ? 'border-ink bg-ink text-panel' : 'border-rule text-ink-2 hover:text-ink'"
-          @click="view = c.value"
+          @click="pickView(c.value)"
         >{{ c.label }} {{ c.count }}</button>
       </div>
       <UButton icon="i-heroicons-plus" @click="openRecord(null)">New work order</UButton>
@@ -213,9 +234,10 @@ onMounted(() => {
         aria-label="Search work orders"
         class="col-span-2 sm:min-w-64 sm:flex-1"
       />
+      <USelect :model-value="statusFilter" :items="statusOptions" aria-label="Status" class="sm:w-52" @update:model-value="pickStatus($event as string | null)" />
       <USelect v-model="typeFilter" :items="typeOptions" aria-label="Type" class="sm:w-40" />
       <USelect v-model="priorityFilter" :items="priorityOptions" aria-label="Priority" class="sm:w-36" />
-      <USelect v-model="siteFilter" :items="siteOptions" aria-label="Site" class="col-span-2 sm:w-44" />
+      <USelect v-model="siteFilter" :items="siteOptions" aria-label="Site" class="sm:w-44" />
     </div>
 
     <div class="rounded-md bg-panel">
