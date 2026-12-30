@@ -9,6 +9,13 @@ from schema.models import Task, User, UserRole
 router = APIRouter(prefix="/api/tasks", tags=["Tasks"])
 
 
+def _managed_by_work_order(task: Task) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"This task follows work order {task.work_order_id}. Make the change on the work order.",
+    )
+
+
 def _can_see_all(user: User) -> bool:
     return user.role in (UserRole.admin, UserRole.moderator)
 
@@ -54,6 +61,7 @@ async def add_task(
         )
 
     task.user_id = current_user.id
+    task.is_wo_assignment = False  # set only by assigning a work order
     if task.assigned_to is None:
         task.assigned_to = current_user.id
 
@@ -85,7 +93,10 @@ async def update_task(
             detail="Only admins can assign tasks to other users",
         )
 
-    task = tasks.update_task(session, task_id, data)
+    try:
+        task = tasks.update_task(session, task_id, data)
+    except tasks.ManagedByWorkOrder:
+        raise _managed_by_work_order(existing)
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     return task
@@ -104,4 +115,7 @@ async def delete_task(
     if current_user.role != UserRole.admin and existing.user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the owner or an admin can delete this task")
 
-    tasks.delete_task(session, task_id)
+    try:
+        tasks.delete_task(session, task_id)
+    except tasks.ManagedByWorkOrder:
+        raise _managed_by_work_order(existing)

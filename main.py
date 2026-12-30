@@ -37,6 +37,7 @@ from routers.inventory import (
 from routers.invoice import router as invoice_router
 from routers.issues import router as issue_router
 from routers.maintenance import asset_pm_router, pm_plan_router, pm_task_router
+from routers.pm_automation import router as pm_automation_router
 from routers.po import router as po_router
 from routers.supplier import router as supplier_router
 from routers.tasks import router as task_router
@@ -46,17 +47,16 @@ from routers.reports import router as reports_router
 from routers.workOrders import router as work_order_router
 from routers.workOrders import work_order_part_router
 from utils.downtime_scheduler import downtime_recompute_loop
+from utils.pm_work_order_scheduler import pm_work_order_loop
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    task = asyncio.create_task(downtime_recompute_loop())
+    jobs = [asyncio.create_task(downtime_recompute_loop()), asyncio.create_task(pm_work_order_loop())]
     yield
-    task.cancel()
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
+    for job in jobs:
+        job.cancel()
+    await asyncio.gather(*jobs, return_exceptions=True)
 
 
 app = FastAPI(title="Maintenance Manager API", version="1.0.0", lifespan=lifespan)
@@ -126,6 +126,7 @@ app.include_router(po_router, dependencies=[Depends(write_on_write)])
 app.include_router(invoice_router, dependencies=[Depends(write_on_write)])
 app.include_router(task_router, dependencies=[Depends(write_on_write)])
 
+app.include_router(pm_automation_router, dependencies=[Depends(admin_on_write)])
 app.include_router(commodity_rate_router, dependencies=[Depends(admin_on_write)])
 
 # Reports — any authenticated

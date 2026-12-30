@@ -134,6 +134,9 @@ watch([open, () => props.taskId], ([isOpen, id]) => {
   } else load(id)
 }, { immediate: true })
 
+/** The work order's assignment: it follows the work order, so only the notes are changed here. */
+const isAssignment = computed(() => !isCreate.value && !!original.value.is_wo_assignment)
+
 // ── Header words ───────────────────────────────────────────────
 const title = computed(() => (isCreate.value ? "New task" : original.value.title || "Task"))
 const subtitle = computed(() => {
@@ -169,7 +172,7 @@ async function save() {
     emit("saved", saved)
     open.value = false
   } catch (e) {
-    error.value = (e as { message?: string }).message ?? "The task couldn't be saved."
+    error.value = apiErrorText(e, "The task couldn't be saved.")
   } finally { saving.value = false }
 }
 async function confirmDelete() {
@@ -213,7 +216,11 @@ const priorities: TaskPriority[] = ["low", "medium", "high", "urgent"]
 
         <template v-else>
           <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-            <div class="mb-4 inline-flex max-w-full flex-wrap overflow-hidden rounded-[4px] border border-rule" role="radiogroup" aria-label="Status">
+            <div v-if="isAssignment" class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[4px] bg-plan/10 px-3 py-2.5">
+              <p class="min-w-0 flex-1 basis-56 text-sm">This is work order {{ original.work_order_id }}, assigned to {{ original.assigned_to === user?.user_id ? "you" : userName.get(original.assigned_to) ?? "someone" }}. {{ taskIsOpen(original as Task) ? "Completing the work order finishes this task." : "" }}</p>
+              <UButton @click="follow('work_order_id', original.work_order_id!)">Open work order</UButton>
+            </div>
+            <div v-else class="mb-4 inline-flex max-w-full flex-wrap overflow-hidden rounded-[4px] border border-rule" role="radiogroup" aria-label="Status">
               <button
                 v-for="s in (form.status === 'archived' ? [...statuses, 'archived' as TaskStatus] : statuses)" :key="s"
                 type="button" role="radio" :aria-checked="form.status === s"
@@ -223,11 +230,11 @@ const priorities: TaskPriority[] = ["low", "medium", "high", "urgent"]
             </div>
 
             <div class="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-              <UFormField label="What needs doing" required class="sm:col-span-2"><UInput v-model="form.title" placeholder="Check with Bogue about bale weights" class="w-full" /></UFormField>
+              <UFormField v-if="!isAssignment" label="What needs doing" required class="sm:col-span-2"><UInput v-model="form.title" placeholder="Check with Bogue about bale weights" class="w-full" /></UFormField>
               <UFormField label="Notes" class="sm:col-span-2"><UTextarea v-model="form.description" :rows="2" autoresize class="w-full" /></UFormField>
-              <UFormField label="Due"><UInput v-model="form.due_date" type="date" class="w-full" /></UFormField>
-              <UFormField label="Whose task"><USelect v-model="form.assigned_to" :items="userOptions" class="w-full" /></UFormField>
-              <UFormField label="Priority" class="sm:col-span-2">
+              <UFormField v-if="!isAssignment" label="Due"><UInput v-model="form.due_date" type="date" class="w-full" /></UFormField>
+              <UFormField v-if="!isAssignment" label="Whose task"><USelect v-model="form.assigned_to" :items="userOptions" class="w-full" /></UFormField>
+              <UFormField v-if="!isAssignment" label="Priority" class="sm:col-span-2">
                 <div class="inline-flex overflow-hidden rounded-[4px] border border-rule" role="radiogroup" aria-label="Priority">
                   <button
                     v-for="p in priorities" :key="p" type="button" role="radio" :aria-checked="form.priority === p"
@@ -243,7 +250,7 @@ const priorities: TaskPriority[] = ["low", "medium", "high", "urgent"]
               <li v-for="l in links" :key="l.key" class="flex items-center gap-2 border-t border-rule py-1.5 text-sm">
                 <span class="w-24 shrink-0 text-ink-2">{{ l.word }}</span>
                 <button type="button" class="min-w-0 flex-1 cursor-pointer truncate text-left text-plan hover:underline" @click="follow(l.key, l.value)">{{ l.label }}</button>
-                <UButton variant="ghost" color="neutral" size="xs" icon="i-heroicons-x-mark" :aria-label="`Remove ${l.word.toLowerCase()}`" @click="form[l.key] = undefined" />
+                <UButton v-if="!isAssignment || (l.key !== 'work_order_id' && l.key !== 'asset_id')" variant="ghost" color="neutral" size="xs" icon="i-heroicons-x-mark" :aria-label="`Remove ${l.word.toLowerCase()}`" @click="form[l.key] = undefined" />
               </li>
             </ul>
             <USelectMenu
@@ -264,7 +271,7 @@ const priorities: TaskPriority[] = ["low", "medium", "high", "urgent"]
             </div>
           </footer>
           <footer v-else class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-rule px-5 py-3">
-            <UButton v-if="!isCreate && (isAdmin || original.user_id === user?.user_id)" variant="ghost" color="error" @click="confirmingDelete = true">Delete</UButton>
+            <UButton v-if="!isCreate && !isAssignment && (isAdmin || original.user_id === user?.user_id)" variant="ghost" color="error" @click="confirmingDelete = true">Delete</UButton>
             <span v-else />
             <div class="flex gap-2">
               <UButton variant="ghost" color="neutral" @click="open = false">Cancel</UButton>

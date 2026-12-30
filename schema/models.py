@@ -3,7 +3,8 @@ from enum import Enum
 from typing import ClassVar, List, Optional
 
 from pydantic import BaseModel, ConfigDict, model_validator
-from sqlalchemy import CheckConstraint, Text
+from pydantic import Field as PydanticField
+from sqlalchemy import CheckConstraint, Index, Text, text
 from sqlmodel import Field, Relationship, SQLModel
 
 from utils.utils import now_local
@@ -476,6 +477,14 @@ class DowntimeFactor(SQLModel, table=True):
 
 # ------------- Work Orders ----------------------- #
 class WorkOrder(SQLModel, table=True):
+    __table_args__ = (
+        # The app can raise only one work order per schedule and due date
+        Index(
+            "uq_workorder_auto_pm", "asset_pm_id", "pm_due_date", unique=True,
+            postgresql_where=text("auto_created"), sqlite_where=text("auto_created"),
+        ),
+    )
+
     work_order_id: Optional[int] = Field(primary_key=True, default=None)
     issue_date: Optional[date] = Field(default=None)
     priority: str
@@ -495,6 +504,8 @@ class WorkOrder(SQLModel, table=True):
     actual_cost: Optional[float] = Field(default=None)
     actual_hours: Optional[float] = Field(default=None)
     planned: Optional[bool] = Field(default=None)
+    pm_due_date: Optional[date] = Field(default=None)  # the PM due date it was raised for
+    auto_created: bool = Field(default=False)  # raised by the app, not by a person
 
     asset: Optional["Asset"] = Relationship(back_populates="work_orders")
     asset_pm: Optional["AssetPM"] = Relationship(back_populates="work_orders")
@@ -508,6 +519,39 @@ class WorkOrder(SQLModel, table=True):
     )
     parts_used: List["WorkOrderPart"] = Relationship(back_populates="work_order")
     issues: List["Issue"] = Relationship(back_populates="work_order")
+
+
+class WorkOrderRead(BaseModel):
+    """A work order plus who it's assigned to, which is read from its assignment task."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    work_order_id: Optional[int] = None
+    issue_date: Optional[date] = None
+    priority: str
+    typ: str
+    asset_id: Optional[str] = None
+    asset_pm_id: Optional[int] = None
+    description: Optional[str] = None
+    supplier_id: Optional[int] = None
+    expected_date: Optional[date] = None
+    date_completed: Optional[date] = None
+    start_time: Optional[time] = None
+    end_time: Optional[time] = None
+    notes: Optional[str] = None
+    status: WorkOrderStatus
+    estimated_cost: Optional[float] = None
+    estimated_hours: Optional[float] = None
+    actual_cost: Optional[float] = None
+    actual_hours: Optional[float] = None
+    planned: Optional[bool] = None
+    pm_due_date: Optional[date] = None
+    auto_created: bool = False
+    assigned_to: Optional[int] = None
+
+
+class WorkOrderAssign(BaseModel):
+    user_id: int
 
 
 class WorkOrderPart(SQLModel, table=True):
@@ -554,6 +598,14 @@ class Issue(SQLModel, table=True):
 
 # ------------- Tasks ----------------------- #
 class Task(SQLModel, table=True):
+    __table_args__ = (
+        # A work order has at most one assignment
+        Index(
+            "uq_task_wo_assignment", "work_order_id", unique=True,
+            postgresql_where=text("is_wo_assignment"), sqlite_where=text("is_wo_assignment"),
+        ),
+    )
+
     id: Optional[int] = Field(default=None, primary_key=True)
     title: str
     description: Optional[str] = Field(default=None, sa_type=Text)
@@ -571,6 +623,8 @@ class Task(SQLModel, table=True):
     work_order_id: Optional[int] = Field(
         default=None, foreign_key="workorder.work_order_id"
     )
+    # This task is the work order's assignment, so the work order decides everything but its notes
+    is_wo_assignment: bool = Field(default=False)
     inspection_id: Optional[int] = Field(default=None, foreign_key="inspection.id")
     downtime_id: Optional[int] = Field(default=None, foreign_key="downtime.downtime_id")
     issue_id: Optional[int] = Field(default=None, foreign_key="issue.id")
@@ -919,6 +973,30 @@ class CommodityRate(SQLModel, table=True):
     effective_date: date = Field(index=True)
     rate_per_lb: float = Field(description="USD per pound")
     notes: Optional[str] = Field(default=None, sa_type=Text)
+
+
+# ------------- App settings ----------------------- #
+class AppSetting(SQLModel, table=True):
+    key: str = Field(primary_key=True)
+    value: str
+
+
+class AutoPmSettings(BaseModel):
+    enabled: bool
+    notice_days: int = PydanticField(ge=0, le=60)
+
+
+class AutoPmPreviewRow(BaseModel):
+    asset_pm_id: int
+    asset_id: str
+    title: str
+    next_service: date
+
+
+class AutoPmStatus(AutoPmSettings):
+    server_ready: bool  # this server is set to run the job (see utils/pm_work_order_scheduler.py)
+    last_run: Optional[date] = None
+    preview: List[AutoPmPreviewRow] = []
 
 
 # ------------- Activity Log ----------------------- #
