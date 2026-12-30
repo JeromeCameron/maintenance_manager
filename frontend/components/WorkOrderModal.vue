@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { WorkOrder, WorkOrderPart, AssetPM, PmPlans } from "~/types"
+import type { Attachment, Invoice, WorkOrder, WorkOrderPart, AssetPM, PmPlans } from "~/types"
 
 /**
  * One record for a work order: pass an id to open it, or null to create a new one.
@@ -8,7 +8,7 @@ import type { WorkOrder, WorkOrderPart, AssetPM, PmPlans } from "~/types"
  */
 const props = defineProps<{ workOrderId: number | null; prefill?: Partial<WorkOrder> }>()
 const open = defineModel<boolean>("open", { default: false })
-const emit = defineEmits<{ saved: [wo: WorkOrder]; deleted: [id: number] }>()
+const emit = defineEmits<{ saved: [wo: WorkOrder]; deleted: [id: number]; invoiceChanged: [] }>()
 
 const { isAdmin, token } = useAuth()
 const config = useRuntimeConfig()
@@ -19,6 +19,7 @@ const { getPMsByAsset, getPlans } = useMaintenance()
 const { getParts, getStockLevels } = useInventory()
 const { getAll: getLocations } = useLocations()
 const { getAll: getUsers } = useUsers()
+const { getInvoicesByWorkOrder } = useFinance()
 
 const [{ data: assets }, { data: suppliers }, { data: inventoryParts }, { data: locations }, { data: stockLevels }, { data: pmPlans }, { data: users }] = await Promise.all([
   useAsyncData("wo-modal-assets", () => getAssets()),
@@ -64,8 +65,8 @@ const loading = ref(false)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
 const error = ref<string | null>(null)
-const tab = ref<"details" | "parts" | "files" | "notes">("details")
-const fileCount = ref(0)
+const tab = ref<"details" | "parts" | "invoices" | "files" | "notes">("details")
+const files = ref<Attachment[]>([])
 // Declared before the opening watcher below, which resets them
 const completing = ref(false)
 const completeDraft = ref<{ date: string; hours: number | null }>({ date: "", hours: null })
@@ -233,6 +234,40 @@ watch([open, () => props.workOrderId], ([isOpen, id]) => {
     load(id)
   }
 }, { immediate: true })
+
+// ── Invoices ───────────────────────────────────────────────────
+const invoices = ref<Invoice[]>([])
+const invoicesLoading = ref(false)
+const invoicesFailed = ref(false)
+const invoicesTotal = computed(() => invoices.value.reduce((s, i) => s + (i.subtotal ?? 0), 0))
+const attachments = ref<{ openFile: (f: Attachment) => Promise<boolean | void>; reload: () => Promise<void> } | null>(null)
+async function loadInvoices() {
+  const id = currentId.value
+  if (id == null || !open.value) return
+  invoicesLoading.value = true
+  invoicesFailed.value = false
+  try {
+    const found = await getInvoicesByWorkOrder(id)
+    if (id === currentId.value) invoices.value = found
+  } catch { if (id === currentId.value) invoicesFailed.value = true }
+  finally { if (id === currentId.value) invoicesLoading.value = false }
+}
+watch([open, currentId], () => { invoices.value = []; loadInvoices() }, { immediate: true })
+
+const invoice = ref({ mounted: false, open: false, id: null as number | null })
+const openInvoice = (id: number) => { invoice.value = { mounted: true, open: true, id } }
+// Files save on their own, so bring everything up to date whenever the invoice is closed
+watch(() => invoice.value.open, (isOpen) => {
+  if (isOpen) return
+  loadInvoices()
+  attachments.value?.reload()
+  refreshNuxtData(["invoices", "invoiced-work-orders"])
+  emit("invoiceChanged")
+})
+async function openInvoiceFile(f: Attachment) {
+  // The reason it couldn't be opened is on the files tab
+  if (await attachments.value?.openFile(f) === false) tab.value = "files"
+}
 
 // ── Header sentence ────────────────────────────────────────────
 const asset = computed(() => assetById.value.get(form.value.asset_id ?? ""))
@@ -512,7 +547,8 @@ const segOff = "text-ink-2 hover:text-ink"
               v-for="t in [
                 { key: 'details', label: 'Details' },
                 { key: 'parts', label: parts.length ? `Parts ${parts.length}${partsTotal > 0 ? `, ${money(partsTotal)}` : ''}` : 'Parts' },
-                { key: 'files', label: fileCount && !isCreate ? `Photos and files ${fileCount}` : 'Photos and files' },
+                { key: 'invoices', label: invoices.length ? `Invoices ${invoices.length}, ${money(invoicesTotal)}` : 'Invoices' },
+                { key: 'files', label: files.length && !isCreate ? `Photos and files ${files.length}` : 'Photos and files' },
                 { key: 'notes', label: 'Notes' },
               ]"
               :key="t.key"
@@ -527,7 +563,7 @@ const segOff = "text-ink-2 hover:text-ink"
 
           <!-- Photos and files (kept loaded, so the tab can show how many there are) -->
           <div v-if="!isCreate" v-show="tab === 'files'" class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-            <Attachments :id="currentId" v-model:count="fileCount" owner="work_order_id" />
+            <Attachments :id="currentId" ref="attachments" v-model:files="files" owner="work_order_id" />
           </div>
           <p v-else-if="tab === 'files'" class="px-5 py-12 text-center text-sm text-ink-2">Create the work order first, then add its photos and files.</p>
 
@@ -714,6 +750,15 @@ const segOff = "text-ink-2 hover:text-ink"
             </template>
           </div>
 
+          <!-- Invoices -->
+          <div v-else-if="tab === 'invoices'" class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <p v-if="isCreate" class="py-8 text-center text-sm text-ink-2">Create the work order first. Its invoices show here once they're entered.</p>
+            <WorkOrderInvoices
+              v-else :invoices="invoices" :files="files" :supplier-name="supplierName" :loading="invoicesLoading" :failed="invoicesFailed"
+              @open="openInvoice" @open-file="openInvoiceFile" @retry="loadInvoices"
+            />
+          </div>
+
           <!-- Notes -->
           <div v-else-if="tab === 'notes'" class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             <UFormField label="Notes">
@@ -746,4 +791,6 @@ const segOff = "text-ink-2 hover:text-ink"
       </div>
     </template>
   </UModal>
+
+  <InvoiceModal v-if="invoice.mounted" v-model:open="invoice.open" :invoice-id="invoice.id" hide-links />
 </template>

@@ -13,6 +13,7 @@ export function useFinance() {
   const getInvoices = () => get<Invoice[]>("/invoices")
   const getInvoicesBySupplier = (supplierId: number) => get<Invoice[]>(`/invoices/supplier/${supplierId}`)
   const getInvoicesByAsset = (assetId: string) => get<Invoice[]>(`/invoices/asset/${assetId}`)
+  const getInvoicesByWorkOrder = (workOrderId: number) => get<Invoice[]>(`/invoices/work-order/${workOrderId}`)
   const getInvoice = (id: number) => get<Invoice>(`/invoices/${id}`)
   const createInvoice = (data: Invoice) => post<Invoice>("/invoices", data)
   const updateInvoice = (id: number, data: Invoice) => put<Invoice>(`/invoices/${id}`, data)
@@ -30,7 +31,7 @@ export function useFinance() {
 
   return {
     getPOs, getPO, getPOsBySupplier, createPO, updatePO, removePO,
-    getInvoices, getInvoicesBySupplier, getInvoicesByAsset, getInvoice, createInvoice, updateInvoice, removeInvoice,
+    getInvoices, getInvoicesBySupplier, getInvoicesByAsset, getInvoicesByWorkOrder, getInvoice, createInvoice, updateInvoice, removeInvoice,
     getBudgets, createBudget, updateBudget, removeBudget,
     getCostCentres, createCostCentre, updateCostCentre, removeCostCentre,
   }

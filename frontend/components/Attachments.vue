@@ -6,18 +6,17 @@ import type { Attachment, AttachmentOwner } from "~/types"
  * being created (`id` is null) they wait here; the parent calls `sendWaiting(id)` once it's saved.
  */
 const props = defineProps<{ owner: AttachmentOwner; id: number | string | null }>()
-const count = defineModel<number>("count", { default: 0 })
 
 const { user, isAdmin, canWrite } = useAuth()
 const { list, add, remove, getFile } = useAttachments()
 
-const files = ref<Attachment[]>([])
+/** The parent can read these, to count them or show them elsewhere. */
+const files = defineModel<Attachment[]>("files", { default: () => [] })
 const waiting = ref<File[]>([])
 const loading = ref(false)
 const loadError = ref(false)
 const busy = ref("")
 const errors = ref<string[]>([])
-watch(files, (f) => { count.value = f.length }, { immediate: true })
 
 async function load() {
   const id = props.id
@@ -76,7 +75,6 @@ async function sendWaiting(id: number | string): Promise<boolean> {
   waiting.value = []
   return chosen.length ? send(id, chosen) : true
 }
-defineExpose({ sendWaiting })
 
 // ── Opening ────────────────────────────────────────────────────
 const viewing = ref<Attachment | null>(null)
@@ -103,7 +101,8 @@ onUnmounted(dropPhoto)
 const place = computed(() => photos.value.findIndex((p) => p.id === viewing.value?.id))
 function step(n: number) { const next = photos.value[place.value + n]; if (next) openPhoto(next) }
 
-async function openDocument(f: Attachment) {
+/** False when it couldn't be opened. */
+async function openDocument(f: Attachment): Promise<boolean> {
   errors.value = []
   // A PDF opens in a new tab, which has to be opened now or the browser blocks it
   const tab = f.content_type === "application/pdf" ? window.open("", "_blank") : null
@@ -117,11 +116,16 @@ async function openDocument(f: Attachment) {
       a.click()
     }
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    return true
   } catch {
     tab?.close()
     errors.value = [`${f.file_name} couldn't be opened. Try again.`]
+    return false
   }
 }
+
+const openFile = (f: Attachment) => f.content_type.startsWith("image/") ? openPhoto(f) : openDocument(f)
+defineExpose({ sendWaiting, openFile, reload: load })
 
 async function confirmDelete(f: Attachment) {
   deleting.value = true

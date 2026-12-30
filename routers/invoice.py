@@ -23,6 +23,11 @@ async def get_invoices_by_asset(asset_id: str, session: Session = Depends(get_se
     return invoices.get_invoices_by_asset(session, asset_id)
 
 
+@router.get("/work-order/{work_order_id}", status_code=status.HTTP_200_OK, response_model=list[Invoice])
+async def get_invoices_by_work_order(work_order_id: int, session: Session = Depends(get_session)):
+    return invoices.get_invoices_by_work_order(session, work_order_id)
+
+
 @router.get("/{invoice_id}", status_code=status.HTTP_200_OK, response_model=Invoice)
 async def get_invoice(invoice_id: int, session: Session = Depends(get_session)):
     invoice = invoices.get_invoice(session, invoice_id)

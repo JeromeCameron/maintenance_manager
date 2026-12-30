@@ -30,6 +30,14 @@ def get_invoices_by_asset(session: Session, asset_id: str) -> Sequence[Invoice]:
     ).all()
 
 
+def get_invoices_by_work_order(session: Session, work_order_id: int) -> Sequence[Invoice]:
+    return session.exec(
+        select(Invoice)
+        .where(Invoice.work_order_id == work_order_id)
+        .order_by(Invoice.invoice_date.desc().nulls_last(), Invoice.invoice_no)
+    ).all()
+
+
 def get_invoice(session: Session, id: int) -> Optional[Invoice]:
     invoice = session.get(Invoice, id)
     return invoice

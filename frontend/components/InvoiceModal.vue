@@ -3,9 +3,9 @@ import type { Invoice, PurchaseOrder, WorkOrder } from "~/types"
 
 /**
  * One record for a supplier invoice: pass an id to open it, or null to enter a new one
- * (`prefill` starts it from a PO). The top says what it does to its PO and which budget it counts against.
+ * (`prefill` starts it from a PO; `hideLinks` leaves out the buttons to its PO and work order). The top says what it does to its PO and which budget it counts against.
  */
-const props = defineProps<{ invoiceId: number | null; prefill?: Partial<Invoice> }>()
+const props = defineProps<{ invoiceId: number | null; prefill?: Partial<Invoice>; hideLinks?: boolean }>()
 const open = defineModel<boolean>("open", { default: false })
 const emit = defineEmits<{
   saved: [i: Invoice]
@@ -250,7 +250,7 @@ const segOff = "text-ink-2 hover:text-ink"
             </div>
             <UButton variant="ghost" color="neutral" size="sm" icon="i-heroicons-x-mark" aria-label="Close" class="shrink-0" @click="open = false" />
           </div>
-          <div v-if="!isCreate && !loading && !loadError && (saved.po_no || saved.work_order_id)" class="mt-2 flex flex-wrap gap-2">
+          <div v-if="!hideLinks && !isCreate && !loading && !loadError && (saved.po_no || saved.work_order_id)" class="mt-2 flex flex-wrap gap-2">
             <UButton v-if="saved.po_no" size="sm" variant="outline" color="neutral" @click="goToPo">Open PO {{ saved.po_no }}</UButton>
             <UButton v-if="saved.work_order_id" size="sm" variant="outline" color="neutral" @click="goToWo">Open WO {{ saved.work_order_id }}</UButton>
           </div>

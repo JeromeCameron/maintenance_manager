@@ -199,6 +199,18 @@ class TestApi:
         assert listing and not any("attachment.data" in s for s in listing)
 
 
+def test_invoices_of_a_work_order(api, session, wo, people):
+    other = wo_crud.add_work_order(session, WorkOrder(priority="High", typ="corrective")).work_order_id
+    for no, on in (("A", wo), ("B", other), ("C", None), ("D", wo)):
+        session.add(Invoice(invoice_no=no, subtotal=5, invoice_type=list(InvoiceType)[0], work_order_id=on))
+    session.commit()
+    client = TestClient(app)
+    assert client.get(f"/api/invoices/work-order/{wo}").status_code == 401
+    headers = {"Authorization": f"Bearer {create_access_token({'sub': str(people['mod'].id)})}"}
+    found = client.get(f"/api/invoices/work-order/{wo}", headers=headers)
+    assert [i["invoice_no"] for i in found.json()] == ["A", "D"]
+
+
 class TestDeletingTheRecord:
     @pytest.fixture(autouse=True)
     def enforce_links(self, session):

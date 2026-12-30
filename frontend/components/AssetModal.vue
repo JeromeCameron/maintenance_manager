@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Asset, AssetModel, AssetScores, AssetPM, PmPlans, WorkOrder, Downtime, Inspection, Issue, Invoice } from "~/types"
+import type { Asset, Attachment, AssetModel, AssetScores, AssetPM, PmPlans, WorkOrder, Downtime, Inspection, Issue, Invoice } from "~/types"
 
 const props = defineProps<{ assetId: string | null }>()
 const open = defineModel<boolean>("open", { default: false })
@@ -60,7 +60,7 @@ const scoreFields = [
 const original = ref<Asset | null>(null)
 const form = ref<Partial<Asset>>({})
 const activeTab = ref<"overview" | "performance" | "history" | "files" | "criticality">("overview")
-const fileCount = ref(0)
+const files = ref<Attachment[]>([])
 const loadingAsset = ref(false)
 const loadError = ref<string | null>(null)
 
@@ -602,7 +602,7 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
                   { value: 'overview', label: 'Overview', meta: '' },
                   { value: 'performance', label: 'Performance', meta: '' },
                   { value: 'history', label: 'History', meta: String(timeline.length) },
-                  { value: 'files', label: 'Photos and files', meta: fileCount ? String(fileCount) : '' },
+                  { value: 'files', label: 'Photos and files', meta: files.length ? String(files.length) : '' },
                   { value: 'criticality', label: 'Criticality', meta: scoreTotal == null ? 'Not scored' : `${scoreTotal} of 12` },
                 ] as const"
                 :key="t.value"
@@ -621,7 +621,7 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
 
               <!-- Photos and files (kept loaded, so the tab can show how many there are) -->
               <div v-show="activeTab === 'files'" class="px-5 py-4">
-                <Attachments :id="original.asset_id ?? null" v-model:count="fileCount" owner="asset_id" />
+                <Attachments :id="original.asset_id ?? null" v-model:files="files" owner="asset_id" />
               </div>
 
               <!-- Overview -->
@@ -785,7 +785,7 @@ const shownScores = computed<Partial<AssetScores>>(() => (editingScores.value ? 
     </template>
   </UModal>
 
-  <WorkOrderModal v-if="record.wo.mounted" v-model:open="record.wo.open" :work-order-id="record.wo.id" :prefill="woPrefill" @saved="onWoSaved" @deleted="onRecordChanged" />
+  <WorkOrderModal v-if="record.wo.mounted" v-model:open="record.wo.open" :work-order-id="record.wo.id" :prefill="woPrefill" @saved="onWoSaved" @deleted="onRecordChanged" @invoice-changed="onRecordChanged" />
   <DowntimeModal v-if="record.downtime.mounted" v-model:open="record.downtime.open" :downtime-id="record.downtime.id" @saved="onRecordChanged" @deleted="onRecordChanged" />
   <InspectionModal v-if="record.inspection.mounted" v-model:open="record.inspection.open" :inspection-id="record.inspection.id" @saved="onRecordChanged" @deleted="onRecordChanged" />
   <IssueModal
