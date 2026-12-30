@@ -12,20 +12,22 @@ const emit = defineEmits<{ saved: [wo: WorkOrder]; deleted: [id: number] }>()
 
 const { isAdmin, token } = useAuth()
 const config = useRuntimeConfig()
-const { getOne, create, update, remove, getPartsByWorkOrder, addPart, updatePart, removePart } = useWorkOrders()
+const { getOne, create, update, remove, assign, unassign, getPartsByWorkOrder, addPart, updatePart, removePart } = useWorkOrders()
 const { getAll: getAssets } = useAssets()
 const { getAll: getSuppliers } = useSuppliers()
 const { getPMsByAsset, getPlans } = useMaintenance()
 const { getParts, getStockLevels } = useInventory()
 const { getAll: getLocations } = useLocations()
+const { getAll: getUsers } = useUsers()
 
-const [{ data: assets }, { data: suppliers }, { data: inventoryParts }, { data: locations }, { data: stockLevels }, { data: pmPlans }] = await Promise.all([
+const [{ data: assets }, { data: suppliers }, { data: inventoryParts }, { data: locations }, { data: stockLevels }, { data: pmPlans }, { data: users }] = await Promise.all([
   useAsyncData("wo-modal-assets", () => getAssets()),
   useAsyncData("wo-modal-suppliers", () => getSuppliers()),
   useAsyncData("wo-modal-parts", () => getParts()),
   useAsyncData("wo-modal-locations", () => getLocations()),
   useAsyncData("wo-modal-stock-levels", () => getStockLevels()),
   useAsyncData("wo-modal-pm-plans", () => getPlans().catch(() => [] as PmPlans[])),
+  useAsyncData("users-select", () => getUsers()),
 ])
 
 // ── Lookups ────────────────────────────────────────────────────
@@ -93,6 +95,38 @@ watch(() => form.value.asset_id, async (id) => {
   loadedAssetId.value = id
   assetPMs.value = id ? (await getPMsByAsset(id).catch(() => [])) ?? [] : []
 })
+
+// ── Who it's assigned to (admins only) ─────────────────────────
+// Saved as soon as it's chosen, apart from the other fields. On a new work order it's saved with it.
+const assignee = ref<number | null>(null)
+const assigning = ref(false)
+const userName = computed(() => new Map((users.value ?? []).map((u) => [u.id, `${u.firstname} ${u.lastname}`])))
+const canAssign = computed(() => isAdmin.value && (isCreate.value || !WO_DONE.includes(original.value.status ?? "")))
+const assigneeText = computed(() => (assignee.value ? userName.value.get(assignee.value) ?? "Someone" : "Nobody"))
+const assigneeOptions = computed(() => [{ label: "Nobody", value: null as number | null }, ...(users.value ?? [])
+  // Moderators can only view work orders. Whoever has it now stays listed.
+  .filter((u) => (u.active !== false && u.role !== "moderator") || u.id === assignee.value)
+  .map((u) => ({ label: `${u.firstname} ${u.lastname}`, value: u.id ?? null }))])
+async function saveAssignee(id: number | null) {
+  const before = assignee.value
+  assignee.value = id
+  if (currentId.value == null || id === before) return
+  const woId = currentId.value
+  assigning.value = true
+  error.value = null
+  try {
+    if (id == null) await unassign(woId)
+    else await assign(woId, id)
+    if (currentId.value !== woId) return
+    form.value.assigned_to = id
+    original.value.assigned_to = id
+    emit("saved", { ...original.value } as WorkOrder)
+  } catch (e: unknown) {
+    if (currentId.value !== woId) return
+    assignee.value = before
+    error.value = apiErrorText(e, "The work order couldn't be assigned. Try again.")
+  } finally { assigning.value = false }
+}
 
 // ── Parts ──────────────────────────────────────────────────────
 // Adding a part also issues a matching stock transaction on the server.
@@ -168,6 +202,7 @@ async function load(id: number) {
     if (isStale()) return
     form.value = { ...full }
     original.value = { ...full }
+    assignee.value = full.assigned_to ?? null
     parts.value = woParts ?? []
     newPart.value = { quantity_used: 1, location_id: defaultLocationId.value }
   } catch (e: unknown) {
@@ -190,6 +225,7 @@ watch([open, () => props.workOrderId], ([isOpen, id]) => {
     assetPMs.value = []
     if (form.value.asset_id) getPMsByAsset(form.value.asset_id).then((l) => { assetPMs.value = l ?? [] }).catch(() => {})
     original.value = { ...form.value }
+    assignee.value = null
     parts.value = []
     loading.value = false
   } else {
@@ -211,7 +247,8 @@ const subtitle = computed(() => {
   const kind = [woTypeLabel[o.typ ?? ""] ?? o.typ, o.planned == null ? null : o.planned ? "planned" : "unplanned", o.priority ? `${o.priority.toLowerCase()} priority` : null]
     .filter(Boolean).join(", ")
   const who = o.supplier_id ? supplierName.value.get(o.supplier_id) : null
-  return [where, kind && kind.charAt(0).toUpperCase() + kind.slice(1), who].filter(Boolean).join(". ")
+  const made = o.auto_created ? "Raised automatically" : null
+  return [where, kind && kind.charAt(0).toUpperCase() + kind.slice(1), who, made].filter(Boolean).join(". ")
 })
 const stateLine = computed<{ text: string; warn: boolean } | null>(() => {
   if (isCreate.value) return null
@@ -323,8 +360,10 @@ async function persist(): Promise<boolean> {
     if (isCreate.value) {
       const created = await create(payload)
       emit("saved", created)
+      const person = assignee.value
       currentId.value = created.work_order_id ?? null
       if (currentId.value != null) await load(currentId.value)
+      if (person != null && isAdmin.value) await saveAssignee(person)
     } else {
       const updated = await update(currentId.value!, payload)
       form.value = { ...updated }
@@ -551,6 +590,10 @@ const segOff = "text-ink-2 hover:text-ink"
 
               <UFormField label="Supplier">
                 <USelect v-model="form.supplier_id" :items="supplierOptions" placeholder="None" class="w-full" />
+              </UFormField>
+              <UFormField label="Assigned to" :hint="canAssign && !isCreate ? 'Saves straight away' : undefined">
+                <USelect v-if="canAssign" :model-value="assignee" :items="assigneeOptions" :loading="assigning" :disabled="assigning" class="w-full" @update:model-value="saveAssignee($event as number | null)" />
+                <p v-else class="flex h-8 items-center text-sm" :class="assignee ? '' : 'text-ink-2'">{{ assigneeText }}</p>
               </UFormField>
               <UFormField label="Opened on">
                 <UInput v-model="form.issue_date" type="date" class="w-full" />

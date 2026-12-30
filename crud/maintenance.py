@@ -19,6 +19,25 @@ def _recalc_next_service(session: Session, apm: AssetPM) -> None:
             apm.next_service = next_service_date(last_service, plan.frequency)
 
 
+def record_service_from_work_order(
+    session: Session, asset_pm_id: int, done_on: date, previously_done_on: Optional[date] = None
+) -> None:
+    """Move a schedule on after a work order raised from it was completed. Doesn't commit.
+
+    A schedule never goes backwards, so finishing old paperwork can't undo a later service.
+    The exception is a corrected completion date: when the schedule still holds the date this
+    work order gave it (`previously_done_on`), it follows the correction either way."""
+    apm = session.get(AssetPM, asset_pm_id)
+    if apm is None:
+        return
+    is_correction = previously_done_on is not None and apm.last_service == previously_done_on
+    if apm.last_service and done_on <= apm.last_service and not is_correction:
+        return
+    apm.last_service = done_on
+    _recalc_next_service(session, apm)
+    session.add(apm)
+
+
 # ------------------------------------------------------------------
 # PM Plans
 

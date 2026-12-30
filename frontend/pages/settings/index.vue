@@ -171,6 +171,7 @@ const sections = computed<Section[]>(() => [
   { id: "holidays", group: "Calendar", label: "Holidays", count: holidayYears.value.get(thisYear)?.length, note: yearNeeded.value ? `needs ${yearNeeded.value}` : "", about: "Days the sites close. Downtime on these days isn't counted as lost time." },
   { id: "models", group: "Machines", label: "Machine models", count: models.value?.length, note: balersNoSpec.value.length ? "bale times missing" : unusedModels.value.length ? `${unusedModels.value.length} unused` : "", about: "Makes and models of machine. Bale time and weight drive each site's baling capacity." },
   { id: "plans", group: "Machines", label: "PM plans", count: plans.value?.length, note: plansNoTasks.value.length ? `${plansNoTasks.value.length} without tasks` : "", about: "Planned services and their task lists. Each machine follows the plans set on its record." },
+  { id: "auto-pm", group: "Machines", label: "Automatic PM work orders", about: "Raise a work order for each planned service as it comes due, instead of making them by hand." },
   { id: "checklists", group: "Machines", label: "Inspection checklists", count: templates.value?.filter((t) => t.active !== false).length, note: kindsNoChecklist.value.length ? `none for ${kindsNoChecklist.value.map((k) => machineKindPlural[k].toLowerCase()).join(", ")}` : "", about: "The questions asked on each inspection. Critical questions are the ones that should stop a machine." },
   { id: "causes", group: "Downtime", label: "Causes", count: causes.value?.filter((c) => c.active !== false).length, about: "What stopped a machine. Every downtime record picks one." },
   { id: "delays", group: "Downtime", label: "Delay reasons", count: factorTypes.value?.filter((c) => c.active !== false).length, about: "Why a repair took longer than it should, such as waiting on parts or a contractor." },
@@ -403,7 +404,7 @@ const groupHead = "px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2"
             <h2 :id="`sec-${view}`" class="font-display text-lg font-semibold">{{ section.label }}</h2>
             <p class="text-[13px] text-ink-2">{{ section.about }}</p>
           </div>
-          <UButton v-if="isAdmin || view !== 'rate'" variant="outline" color="neutral" icon="i-heroicons-plus" @click="add">{{ addLabel }}</UButton>
+          <UButton v-if="view !== 'auto-pm' && (isAdmin || view !== 'rate')" variant="outline" color="neutral" icon="i-heroicons-plus" @click="add">{{ addLabel }}</UButton>
         </div>
 
         <div class="rounded-md bg-panel">
@@ -505,6 +506,9 @@ const groupHead = "px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2"
               {{ kindsNoChecklist.map((k) => machineKindPlural[k]).join(" and ") }} have no checklist, so they can't be inspected here.
             </p>
           </template>
+
+          <!-- Automatic PM work orders -->
+          <AutoPmSettings v-else-if="view === 'auto-pm'" />
 
           <!-- Causes -->
           <ul v-else-if="view === 'causes'">

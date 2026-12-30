@@ -5,8 +5,17 @@ from sqlmodel import Session
 import crud.workOrders as work_orders
 
 import utils.cache as cache
+from auth.dependencies import require_admin
 from schema.database import get_session
-from schema.models import ReactivityStats, ReactivityTrendMonth, WorkOrder, WorkOrderPart
+from schema.models import (
+    ReactivityStats,
+    ReactivityTrendMonth,
+    User,
+    WorkOrder,
+    WorkOrderAssign,
+    WorkOrderPart,
+    WorkOrderRead,
+)
 from utils.work_order_print import generate_work_order_print_html
 
 _WO_TTL = 300  # 5 minutes
@@ -14,6 +23,11 @@ _WO_TTL = 300  # 5 minutes
 
 def _bust_wo_cache() -> None:
     cache.bust_prefix("work-orders:")
+
+
+def _read(session: Session, work_order: WorkOrder) -> WorkOrderRead:
+    return work_orders.with_assignees(session, [work_order])[0]
+
 
 router = APIRouter(prefix="/api/work-orders", tags=["WorkOrder"])
 work_order_part_router = APIRouter(prefix="/api/work-order-parts", tags=["WorkOrderPart"])
@@ -44,38 +58,38 @@ async def get_reactivity_trend(months: int = 6, session: Session = Depends(get_s
     return result
 
 
-@router.get("", status_code=status.HTTP_200_OK, response_model=list[WorkOrder])
+@router.get("", status_code=status.HTTP_200_OK, response_model=list[WorkOrderRead])
 async def get_work_orders(session: Session = Depends(get_session)):
     cached = cache.get("work-orders:all")
     if cached is not None:
         return cached
-    result = list(work_orders.get_work_orders(session))
+    result = work_orders.with_assignees(session, work_orders.get_work_orders(session))
     cache.set("work-orders:all", result, ttl_seconds=_WO_TTL)
     return result
 
 
-@router.get("/asset/{asset_id}", status_code=status.HTTP_200_OK, response_model=list[WorkOrder])
+@router.get("/asset/{asset_id}", status_code=status.HTTP_200_OK, response_model=list[WorkOrderRead])
 async def get_work_orders_by_asset(asset_id: str, session: Session = Depends(get_session)):
     key = f"work-orders:asset:{asset_id}"
     cached = cache.get(key)
     if cached is not None:
         return cached
-    result = list(work_orders.get_work_orders_by_asset(session, asset_id))
+    result = work_orders.with_assignees(session, work_orders.get_work_orders_by_asset(session, asset_id))
     cache.set(key, result, ttl_seconds=_WO_TTL)
     return result
 
 
-@router.get("/supplier/{supplier_id}", status_code=status.HTTP_200_OK, response_model=list[WorkOrder])
+@router.get("/supplier/{supplier_id}", status_code=status.HTTP_200_OK, response_model=list[WorkOrderRead])
 async def get_work_orders_by_supplier(supplier_id: int, session: Session = Depends(get_session)):
-    return list(work_orders.get_work_orders_by_supplier(session, supplier_id))
+    return work_orders.with_assignees(session, work_orders.get_work_orders_by_supplier(session, supplier_id))
 
 
-@router.get("/{work_order_id}", status_code=status.HTTP_200_OK, response_model=WorkOrder)
+@router.get("/{work_order_id}", status_code=status.HTTP_200_OK, response_model=WorkOrderRead)
 async def get_work_order(work_order_id: int, session: Session = Depends(get_session)):
     wo = work_orders.get_work_order(session, work_order_id)
     if not wo:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Work order not found")
-    return wo
+    return _read(session, wo)
 
 
 @router.get("/{work_order_id}/print", response_class=HTMLResponse)
@@ -87,14 +101,16 @@ async def print_work_order(work_order_id: int, session: Session = Depends(get_se
     return HTMLResponse(content=html)
 
 
-@router.post("", status_code=status.HTTP_201_CREATED, response_model=WorkOrder)
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=WorkOrderRead)
 async def add_work_order(work_order: WorkOrder, session: Session = Depends(get_session)):
+    work_order.auto_created = False  # only the app itself sets this
+    work_order.pm_due_date = None
     result = work_orders.add_work_order(session, work_order)
     _bust_wo_cache()
-    return result
+    return _read(session, result)
 
 
-@router.put("/{work_order_id}", status_code=status.HTTP_200_OK, response_model=WorkOrder)
+@router.put("/{work_order_id}", status_code=status.HTTP_200_OK, response_model=WorkOrderRead)
 async def update_work_order(
     work_order_id: int, data: WorkOrder, session: Session = Depends(get_session)
 ):
@@ -102,7 +118,36 @@ async def update_work_order(
     if wo is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Work order not found")
     _bust_wo_cache()
-    return wo
+    return _read(session, wo)
+
+
+@router.put("/{work_order_id}/assignee", response_model=WorkOrderRead)
+async def assign_work_order(
+    work_order_id: int,
+    body: WorkOrderAssign,
+    session: Session = Depends(get_session),
+    admin: User = Depends(require_admin),
+):
+    try:
+        wo = work_orders.assign_work_order(session, work_order_id, body.user_id, admin.id)
+    except work_orders.AssignmentError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    if wo is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Work order not found")
+    _bust_wo_cache()
+    return _read(session, wo)
+
+
+@router.delete("/{work_order_id}/assignee", response_model=WorkOrderRead, dependencies=[Depends(require_admin)])
+async def unassign_work_order(work_order_id: int, session: Session = Depends(get_session)):
+    try:
+        wo = work_orders.unassign_work_order(session, work_order_id)
+    except work_orders.AssignmentError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    if wo is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Work order not found")
+    _bust_wo_cache()
+    return _read(session, wo)
 
 
 @router.delete("/{work_order_id}", status_code=status.HTTP_204_NO_CONTENT)

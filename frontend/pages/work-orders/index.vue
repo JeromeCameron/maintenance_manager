@@ -7,17 +7,20 @@ const { getAll } = useWorkOrders()
 const { getAll: getAssets } = useAssets()
 const { getAll: getSuppliers } = useSuppliers()
 const { getAll: getLocations } = useLocations()
+const { getAll: getUsers } = useUsers()
 
-const [{ data: workOrders, refresh }, { data: assets }, { data: suppliers }, { data: locations }] = await Promise.all([
+const [{ data: workOrders, refresh }, { data: assets }, { data: suppliers }, { data: locations }, { data: users }] = await Promise.all([
   useAsyncData("work-orders", () => getAll()),
   useAsyncData("assets", () => getAssets()),
   useAsyncData("suppliers-select", () => getSuppliers()),
   useAsyncData("locations-select", () => getLocations()),
+  useAsyncData("users-select", () => getUsers()),
 ])
 
 // ── Lookups ────────────────────────────────────────────────────
 const assetById = computed(() => new Map((assets.value ?? []).map((a) => [a.asset_id, a])))
 const supplierName = computed(() => new Map((suppliers.value ?? []).map((s) => [s.supplier_id, s.name])))
+const userName = computed(() => new Map((users.value ?? []).map((u) => [u.id, `${u.firstname} ${u.lastname}`])))
 const tileLabels = computed(() => assetTileLabels(groupAssetsBySite(assets.value ?? [])))
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 
@@ -29,6 +32,7 @@ interface Row {
   title: string
   sub: string
   supplier: string
+  assignee: string
   tile: string | null
   tileClass: string
   right: { text: string; tone: Tone }
@@ -58,6 +62,7 @@ const rows = computed<Row[]>(() => (workOrders.value ?? []).map((wo) => {
   } else if (wo.expected_date) right = { text: `Due ${woShortDate(wo.expected_date)}`, tone: "muted" }
   else right = { text: age != null ? (age === 0 ? "Opened today" : `Opened ${woSpan(age)} ago`) : "", tone: "muted" }
 
+  const assignee = wo.assigned_to ? userName.value.get(wo.assigned_to) ?? "someone" : ""
   const assetName = a ? a.alias || a.asset_id : wo.asset_id
   return {
     wo,
@@ -66,6 +71,7 @@ const rows = computed<Row[]>(() => (workOrders.value ?? []).map((wo) => {
     sub: [assetName, (woTypeLabel[wo.typ] ?? wo.typ)?.toLowerCase(), wo.priority === "High" && !WO_DONE.includes(s) ? "high priority" : null]
       .filter(Boolean).join(", "),
     supplier: wo.supplier_id ? supplierName.value.get(wo.supplier_id) ?? "" : "",
+    assignee,
     tile: a ? tileLabels.value[a.asset_id] ?? null : null,
     tileClass: a ? assetTileClass[a.status] ?? assetTileClass.retired : "",
     right,
@@ -92,7 +98,7 @@ const siteOptions = computed(() => [
 function matches(r: Row) {
   const q = search.value.trim().toLowerCase()
   const a = assetById.value.get(r.wo.asset_id ?? "")
-  const text = [String(r.id), r.wo.description, r.wo.asset_id, a?.alias, r.supplier].filter(Boolean).join(" ").toLowerCase()
+  const text = [String(r.id), r.wo.description, r.wo.asset_id, a?.alias, r.supplier, r.assignee].filter(Boolean).join(" ").toLowerCase()
   return (!q || text.includes(q))
     && (!typeFilter.value || r.wo.typ === typeFilter.value)
     && (!priorityFilter.value || r.wo.priority === priorityFilter.value)
@@ -202,7 +208,7 @@ onMounted(() => {
     <div class="mb-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
       <UInput
         v-model="search"
-        placeholder="Search number, job, asset or supplier"
+        placeholder="Search number, job, asset, supplier or person"
         icon="i-heroicons-magnifying-glass"
         aria-label="Search work orders"
         class="col-span-2 sm:min-w-64 sm:flex-1"
@@ -233,10 +239,13 @@ onMounted(() => {
                 >{{ r.tile }}</span>
                 <span class="min-w-0">
                   <span class="block truncate text-[14px]">{{ r.title }}</span>
-                  <span class="block truncate text-[12px] text-ink-2">{{ r.sub }}<span v-if="r.supplier" class="md:hidden">, {{ r.supplier }}</span></span>
+                  <span class="block truncate text-[12px] text-ink-2"><span class="md:hidden">{{ r.assignee || "Not assigned" }}, </span>{{ r.sub }}<span v-if="r.supplier" class="md:hidden">, {{ r.supplier }}</span></span>
                 </span>
               </span>
-              <span class="hidden truncate text-ink-2 md:block">{{ r.supplier }}</span>
+              <span class="hidden min-w-0 md:block">
+                <span class="block truncate" :class="r.assignee ? '' : 'text-ink-2'">{{ r.assignee || "Not assigned" }}</span>
+                <span v-if="r.supplier" class="block truncate text-[12px] text-ink-2">{{ r.supplier }}</span>
+              </span>
               <span class="col-start-2 text-[12px] md:col-start-auto md:text-right md:text-[13px]" :class="toneClass[r.right.tone]">{{ r.right.text }}</span>
             </button>
           </li>
@@ -263,7 +272,7 @@ onMounted(() => {
             >
               <span class="font-display">{{ r.id }}</span>
               <span class="min-w-0 truncate"><span class="text-ink">{{ r.title }}</span><span class="text-[12px]">, {{ r.sub }}</span></span>
-              <span class="hidden truncate md:block">{{ r.supplier }}</span>
+              <span class="hidden truncate md:block">{{ [r.assignee, r.supplier].filter(Boolean).join(", ") }}</span>
               <span class="text-right" :class="toneClass[r.right.tone]">{{ r.right.text }}</span>
             </button>
           </li>

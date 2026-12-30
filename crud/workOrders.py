@@ -1,23 +1,152 @@
+from datetime import date, datetime
 from typing import Optional, Sequence
 
 from sqlalchemy import func
 from sqlmodel import Session, select
 
 from crud.inventory import _apply_transaction
+from crud.maintenance import record_service_from_work_order
 from schema.models import (
+    AssetPM,
     ReactivityStats,
     ReactivityTrendMonth,
     StockTransaction,
+    Task,
+    TaskPriority,
+    TaskStatus,
     TransactionType,
+    User,
+    UserRole,
     WorkOrder,
     WorkOrderPart,
+    WorkOrderRead,
+    WorkOrderStatus,
 )
-from utils.utils import clean_update_payload
+from utils.utils import clean_update_payload, now_local
 
 
 def _next_work_order_id(session: Session) -> int:
     max_id = session.exec(select(func.max(WorkOrder.work_order_id))).first()
     return max(max_id or 0, 999) + 1
+
+
+def _pm_service(work_order: WorkOrder) -> tuple[Optional[int], Optional[date]]:
+    """The PM schedule this work order has serviced and when, or (None, None) if it hasn't."""
+    done = work_order.status in (WorkOrderStatus.completed, WorkOrderStatus.closed)
+    if done and work_order.asset_pm_id and work_order.date_completed:
+        return work_order.asset_pm_id, work_order.date_completed
+    return None, None
+
+
+# ------------------------------------------------------------------
+# Assignment: a work order is assigned through one task, which follows the work order
+
+_TASK_STATUS = {
+    WorkOrderStatus.requested: TaskStatus.not_started,
+    WorkOrderStatus.scheduled: TaskStatus.not_started,
+    WorkOrderStatus.in_progress: TaskStatus.in_progress,
+    WorkOrderStatus.awaiting_parts: TaskStatus.on_hold,
+    WorkOrderStatus.awaiting_po: TaskStatus.on_hold,
+    WorkOrderStatus.on_hold: TaskStatus.on_hold,
+    WorkOrderStatus.completed: TaskStatus.completed,
+    WorkOrderStatus.closed: TaskStatus.completed,
+    WorkOrderStatus.cancelled: TaskStatus.archived,
+}
+_FINISHED = (WorkOrderStatus.completed, WorkOrderStatus.closed, WorkOrderStatus.cancelled)
+
+
+class AssignmentError(ValueError):
+    """The assignment isn't allowed; the message says why."""
+
+
+def _get_assignment(session: Session, work_order_id: int) -> Optional[Task]:
+    return session.exec(
+        select(Task).where(Task.work_order_id == work_order_id, Task.is_wo_assignment)
+    ).first()
+
+
+def _follow_work_order(task: Task, work_order: WorkOrder) -> None:
+    """Copy onto the assignment task everything the work order decides."""
+    first_line = (work_order.description or "").strip().split("\n")[0].strip()
+    if len(first_line) > 120:
+        first_line = f"{first_line[:119].rstrip()}…"
+    task.title = first_line or f"Work order {work_order.work_order_id}"
+    task.asset_id = work_order.asset_id
+    task.due_date = work_order.expected_date
+    priority = (work_order.priority or "").lower()
+    task.priority = TaskPriority(priority) if priority in ("low", "medium", "high") else TaskPriority.medium
+
+    task.status = _TASK_STATUS[work_order.status]
+    if task.status != TaskStatus.completed:
+        task.completed_at = None
+    else:
+        done_on = work_order.date_completed or (task.completed_at or now_local()).date()
+        if task.completed_at is None or task.completed_at.date() != done_on:
+            task.completed_at = datetime.combine(done_on, now_local().time())
+
+
+def with_assignees(session: Session, found: Sequence[WorkOrder]) -> list[WorkOrderRead]:
+    ids = [w.work_order_id for w in found]
+    assigned = dict(
+        session.exec(
+            select(Task.work_order_id, Task.assigned_to).where(
+                Task.is_wo_assignment, Task.work_order_id.in_(ids)  # type: ignore[union-attr]
+            )
+        ).all()
+    ) if ids else {}
+    result = []
+    for w in found:
+        read = WorkOrderRead.model_validate(w)
+        read.assigned_to = assigned.get(w.work_order_id)
+        result.append(read)
+    return result
+
+
+def assign_work_order(
+    session: Session, work_order_id: int, user_id: int, assigned_by: Optional[int]
+) -> Optional[WorkOrder]:
+    """Assign, or reassign, a work order. The person gets it as a task."""
+    work_order = session.get(WorkOrder, work_order_id)
+    if work_order is None:
+        return None
+    if work_order.status in _FINISHED:
+        raise AssignmentError("This work order is finished. Reopen it to change who it's assigned to.")
+    user = session.get(User, user_id)
+    if user is None or not user.active:
+        raise AssignmentError("That person doesn't have an active account.")
+    if user.role == UserRole.moderator:
+        raise AssignmentError("Moderators can only view work orders, so they can't be assigned one.")
+
+    task = _get_assignment(session, work_order_id)
+    if task is None:
+        task = Task(title="", work_order_id=work_order_id, user_id=assigned_by, is_wo_assignment=True)
+    task.assigned_to = user_id
+    _follow_work_order(task, work_order)
+    task.updated_at = now_local()
+    session.add(task)
+    session.commit()
+    session.refresh(work_order)
+    return work_order
+
+
+def unassign_work_order(session: Session, work_order_id: int) -> Optional[WorkOrder]:
+    work_order = session.get(WorkOrder, work_order_id)
+    if work_order is None:
+        return None
+    task = _get_assignment(session, work_order_id)
+    if task is not None:
+        if work_order.status in _FINISHED:
+            raise AssignmentError("This work order is finished. Reopen it to change who it's assigned to.")
+        session.delete(task)
+        session.commit()
+        session.refresh(work_order)
+    return work_order
+
+
+def _pm_due_date(session: Session, asset_pm_id: Optional[int]) -> Optional[date]:
+    """The due date a work order for this schedule is dealing with."""
+    schedule = session.get(AssetPM, asset_pm_id) if asset_pm_id else None
+    return schedule.next_service if schedule else None
 
 
 # ------------------------------------------------------------------
@@ -109,6 +238,13 @@ def get_work_order(session: Session, work_order_id: int) -> Optional[WorkOrder]:
 def add_work_order(session: Session, work_order: WorkOrder) -> WorkOrder:
     work_order.work_order_id = _next_work_order_id(session)
     session.add(work_order)
+    session.flush()
+    session.refresh(work_order)  # dates sent as text come back as dates
+    if work_order.pm_due_date is None:
+        work_order.pm_due_date = _pm_due_date(session, work_order.asset_pm_id)
+    pm_id, done_on = _pm_service(work_order)
+    if pm_id and done_on:
+        record_service_from_work_order(session, pm_id, done_on)
     session.commit()
     session.refresh(work_order)
     return work_order
@@ -120,9 +256,29 @@ def update_work_order(
     db_work_order: Optional[WorkOrder] = session.get(WorkOrder, work_order_id)
     if db_work_order is None:
         return None
-    for key, value in clean_update_payload(data.model_dump(exclude_unset=True)).items():
+    service_before = _pm_service(db_work_order)
+    schedule_before = db_work_order.asset_pm_id
+    payload = clean_update_payload(data.model_dump(exclude_unset=True))
+    payload.pop("pm_due_date", None)  # both managed here, not client-settable
+    payload.pop("auto_created", None)
+    for key, value in payload.items():
         setattr(db_work_order, key, value)
     session.add(db_work_order)
+    session.flush()
+    session.refresh(db_work_order)  # dates sent as text come back as dates
+    if db_work_order.asset_pm_id != schedule_before:
+        db_work_order.pm_due_date = _pm_due_date(session, db_work_order.asset_pm_id)
+    pm_id, done_on = service = _pm_service(db_work_order)
+    # Only when this save finished the job or changed when it was done, not on every later edit
+    if pm_id and done_on and service != service_before:
+        previously = service_before[1] if service_before[0] == pm_id else None
+        record_service_from_work_order(session, pm_id, done_on, previously)
+    assignment = _get_assignment(session, work_order_id)
+    if assignment is not None:
+        _follow_work_order(assignment, db_work_order)
+        if session.is_modified(assignment):
+            assignment.updated_at = now_local()
+            session.add(assignment)
     session.commit()
     session.refresh(db_work_order)
     return db_work_order
@@ -132,6 +288,14 @@ def delete_work_order(session: Session, work_order_id: int) -> bool:
     work_order = session.get(WorkOrder, work_order_id)
     if work_order is None:
         return False
+    # The assignment goes with the work order; follow-up tasks stay, without the link
+    for task in session.exec(select(Task).where(Task.work_order_id == work_order_id)).all():
+        if task.is_wo_assignment:
+            session.delete(task)
+        else:
+            task.work_order_id = None
+            session.add(task)
+    session.flush()
     session.delete(work_order)
     session.commit()
     return True

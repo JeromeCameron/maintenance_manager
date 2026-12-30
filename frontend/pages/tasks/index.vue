@@ -126,6 +126,8 @@ const taskId = ref<number | null>(null)
 const taskPrefill = ref<Partial<Task> | undefined>()
 function openTask(id: number | null, prefill?: Partial<Task>) { taskId.value = id; taskPrefill.value = prefill; taskMounted.value = true; showTask.value = true }
 function setDate(t: Task) { openTask(t.id!) }
+/** A work order's assignment is finished on the work order, so its row opens that instead of ticking. */
+function openWorkOrder(t: Task) { navigateTo(`/work-orders?open=${t.work_order_id}`) }
 async function onChanged() { lastTicked.value = null; await Promise.all([refresh(), refreshReminders()]) }
 
 // /tasks?open=9 opens that task; ?new=1 adds one (with &asset=ID or &wo=ID to say what it's about)
@@ -174,7 +176,9 @@ const tick = "flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center r
         <h2 :id="`tasks-${g.when}`" class="px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2">{{ g.label }}, {{ g.list.length }}</h2>
         <ul>
           <li v-for="t in g.list" :key="t.id" class="flex items-center gap-3 border-t border-rule px-3 py-2.5">
+            <span v-if="t.is_wo_assignment" class="flex h-5 w-5 shrink-0 items-center justify-center text-ink-2" title="Finished by completing the work order"><UIcon name="i-heroicons-clipboard-document-list" class="h-5 w-5" /></span>
             <button
+              v-else
               type="button" :class="[tick, 'ring-ink-2 hover:bg-run/15 hover:ring-run']"
               :aria-label="`Mark “${t.title}” done`" title="Mark done"
               @click="setStatus(t, 'completed')"
@@ -183,7 +187,8 @@ const tick = "flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center r
               <span class="block text-[14px] font-medium">{{ t.title }}</span>
               <span class="block text-[13px]" :class="line(t).tone">{{ line(t).text }}</span>
             </button>
-            <UButton v-if="g.when === 'none'" size="sm" variant="outline" color="neutral" class="shrink-0" @click="setDate(t)">Set a date</UButton>
+            <UButton v-if="t.is_wo_assignment" size="sm" variant="outline" color="neutral" icon="i-heroicons-eye" class="shrink-0" @click="openWorkOrder(t)">Open work order</UButton>
+            <UButton v-else-if="g.when === 'none'" size="sm" variant="outline" color="neutral" class="shrink-0" @click="setDate(t)">Set a date</UButton>
           </li>
         </ul>
       </section>
@@ -200,7 +205,9 @@ const tick = "flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center r
         <h2 class="px-3 pb-1.5 pt-2.5 text-[13px] text-ink-2">{{ g.month }}</h2>
         <ul>
           <li v-for="t in g.list" :key="t.id" class="flex items-center gap-3 border-t border-rule px-3 py-2.5">
+            <span v-if="t.is_wo_assignment" class="flex h-5 w-5 shrink-0 items-center justify-center text-ink-2" title="Reopened by reopening the work order"><UIcon name="i-heroicons-clipboard-document-list" class="h-5 w-5" /></span>
             <button
+              v-else
               type="button" :class="[tick, 'bg-run ring-run hover:bg-transparent']"
               :aria-label="`Reopen “${t.title}”`" title="Reopen"
               @click="setStatus(t, 'not_started')"

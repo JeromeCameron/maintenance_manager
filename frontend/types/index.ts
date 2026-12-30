@@ -155,6 +155,9 @@ export interface WorkOrder {
   actual_cost?: number
   actual_hours?: number
   planned?: boolean
+  pm_due_date?: string
+  auto_created?: boolean
+  assigned_to?: number | null // set through its assignee, not by saving the work order
 }
 
 export interface WorkOrderPart {
@@ -375,11 +378,20 @@ export interface Task {
   assigned_to?: number
   asset_id?: string
   work_order_id?: number
+  is_wo_assignment?: boolean // follows its work order, so only its notes can be changed
   inspection_id?: number
   downtime_id?: number
   issue_id?: number
   po_no?: string
   invoice_id?: number
+}
+
+/** Raising PM work orders each morning: the settings, and what the next run would raise. */
+export interface AutoPmSettings { enabled: boolean; notice_days: number }
+export interface AutoPmStatus extends AutoPmSettings {
+  server_ready: boolean
+  last_run?: string | null
+  preview: { asset_pm_id: number; asset_id: string; title: string; next_service: string }[]
 }
 
 export interface User {
