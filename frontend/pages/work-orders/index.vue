@@ -197,14 +197,16 @@ function openRecord(id: number | null) {
   modalId.value = id
   showModal.value = true
 }
-// /work-orders?open=1289 (and /work-orders/1289) open that record.
-onMounted(() => {
-  const id = Number(route.query.open)
-  if (id) {
-    openRecord(id)
-    router.replace({ query: { ...route.query, open: undefined } })
-  }
-})
+// /work-orders?open=1289 (and /work-orders/1289) open that record; ?status=completed filters the list.
+function openFromQuery() {
+  const { open, status } = route.query
+  if (typeof status === "string" && woStatusLabel[status]) pickStatus(status)
+  if (Number(open)) openRecord(Number(open))
+  if (open || status) router.replace({ query: { ...route.query, open: undefined, status: undefined } })
+}
+onMounted(openFromQuery)
+// "Your day" links here while this page may already be showing
+watch(() => [route.query.open, route.query.status], ([o, s]) => { if (o || s) openFromQuery() })
 </script>
 
 <template>

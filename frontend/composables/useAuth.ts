@@ -19,6 +19,8 @@ export const useAuth = () => {
 
   const user = useState<AuthUser | null>("auth_user", () => null)
 
+  const justSignedIn = useState("your_day_signed_in", () => false) // read by useYourDay
+
   const isAuthenticated = computed(() => !!token.value)
   const isAdmin = computed(() => user.value?.role === "admin")
   const canWrite = computed(() => user.value?.role !== "moderator")
@@ -46,6 +48,7 @@ export const useAuth = () => {
       firstname: res.firstname,
       lastname: res.lastname,
     }
+    justSignedIn.value = true
   }
 
   /** Signs out. reason "idle" tells the sign-in page to say why; the current page is kept to return to. */

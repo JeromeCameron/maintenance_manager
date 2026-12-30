@@ -165,12 +165,15 @@ function makeWorkOrderFor(r: Row) {
 async function onSaved() { await Promise.all([refresh(), refreshWos()]) }
 
 // /maintenance?open=18 opens that schedule; /maintenance?new=1 starts a new one.
-onMounted(() => {
+function openFromQuery() {
   const id = Number(route.query.open)
   if (id) openPm(id)
   else if (route.query.new) openPm(null)
   if (route.query.open || route.query.new) router.replace({ query: { ...route.query, open: undefined, new: undefined } })
-})
+}
+onMounted(openFromQuery)
+// "Your day" links here while this page may already be showing
+watch(() => [route.query.open, route.query.new], ([o, n]) => { if (o || n) openFromQuery() })
 
 const tabBase = "cursor-pointer border-b-2 px-0.5 pb-2 pt-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plan"
 </script>

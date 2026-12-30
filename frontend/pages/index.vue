@@ -3,6 +3,7 @@ import type { Asset, WorkOrder, Downtime, AssetPM, Location } from "~/types"
 import type { AndonGroup, AttentionItem } from "~/types/dashboard"
 
 const { get } = useApi()
+const { show: showYourDay } = useYourDay()
 const colorMode = useColorMode()
 const isDark = computed(() => colorMode.value === "dark")
 
@@ -279,10 +280,13 @@ function openAsset(id: string) {
 
     <!-- Status headline: what's wrong, then the number to act on -->
     <header class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between lg:gap-8">
-      <h1 class="max-w-2xl font-display text-[1.75rem] font-semibold leading-tight">
-        {{ headline.first }}
-        <span class="block text-xl font-medium text-ink-2">{{ headline.second }}</span>
-      </h1>
+      <div class="max-w-2xl">
+        <h1 class="font-display text-[1.75rem] font-semibold leading-tight">
+          {{ headline.first }}
+          <span class="block text-xl font-medium text-ink-2">{{ headline.second }}</span>
+        </h1>
+        <UButton variant="outline" color="neutral" size="sm" icon="i-heroicons-eye" class="mt-3" @click="showYourDay">Your day</UButton>
+      </div>
       <dl class="shrink-0 lg:text-right">
         <dt class="sr-only">Unplanned downtime this month</dt>
         <dd class="font-display text-4xl font-semibold leading-none">
