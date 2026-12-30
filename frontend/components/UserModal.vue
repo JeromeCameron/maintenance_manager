@@ -174,7 +174,7 @@ const segBase = "cursor-pointer border-l border-rule px-3 py-1 text-sm transitio
               <USwitch
                 :model-value="form.show_your_day !== false" :disabled="!isAdmin"
                 label="Show Your day at sign-in"
-                description="A summary of their tasks and the services due, once a day. Switching it off also takes its button off their dashboard."
+                description="A summary of their tasks and the services due, once a day. Switching it off also hides its button in the top bar."
                 @update:model-value="(v: boolean) => (form.show_your_day = v)"
               />
             </div>

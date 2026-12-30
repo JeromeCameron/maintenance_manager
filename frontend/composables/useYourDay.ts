@@ -2,7 +2,7 @@ import type { Asset, AssetPM, PmPlans, Task, WorkOrder } from "~/types"
 
 /**
  * "Your day": what the signed-in person has due. It opens by itself at the first sign-in of
- * the day and from the dashboard's button. This browser remembers when it was last shown,
+ * the day and from the button in the top bar. This browser remembers when it was last shown,
  * and which tasks were on it, so tasks given to them since can be marked new.
  * An admin can switch it off for a person in Users.
  */
@@ -109,7 +109,7 @@ export function useYourDay() {
       failed.value = false
       open.value = true
       markSeen()
-    } catch { /* never get in the way of signing in; the dashboard button is still there */ }
+    } catch { /* never get in the way of signing in; the button is still there */ }
   }
 
   async function show() {

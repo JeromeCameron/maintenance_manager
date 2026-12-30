@@ -4,6 +4,7 @@ const route = useRoute()
 const { user, logout } = useAuth()
 const { get } = useApi()
 const { changePassword } = useUsers()
+const { show: showYourDay, enabled: yourDayOn } = useYourDay()
 const showIdleWarning = useState("idle_warning", () => false)
 
 // ── Tasks button: my tasks overdue or due this week ─────────────
@@ -155,6 +156,7 @@ const pageTitles: Record<string, string> = {
   "/reports": "Reports", "/locations": "Locations", "/suppliers": "Suppliers", "/users": "Users", "/settings": "Settings",
 }
 const todayText = woToday().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
+const todayShort = woToday().toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
 const todayYear = woToday().getFullYear()
 const pageTitle = computed(() => {
   if (route.path === "/") return "Dashboard"
@@ -341,7 +343,7 @@ useHead({ title: () => `${pageTitle.value} | Maintenance Manager` }, { tagPriori
         />
         <div class="min-w-0 flex-1">
           <p class="truncate font-display text-lg font-semibold text-ink">{{ pageTitle }}</p>
-          <p class="truncate text-xs text-ink-2">{{ todayText }}<span class="hidden sm:inline">, {{ todayYear }}</span></p>
+          <p class="truncate text-xs text-ink-2"><span class="sm:hidden">{{ todayShort }}</span><span class="hidden sm:inline">{{ todayText }}, {{ todayYear }}</span></p>
         </div>
         <div class="flex shrink-0 items-center gap-1 sm:gap-2">
           <ClientOnly>
@@ -356,6 +358,17 @@ useHead({ title: () => `${pageTitle.value} | Maintenance Manager` }, { tagPriori
             />
             <template #fallback><span class="inline-block h-8 w-8" /></template>
           </ClientOnly>
+          <button
+            v-if="yourDayOn"
+            type="button"
+            class="flex h-8 cursor-pointer items-center gap-1.5 rounded-[4px] border border-rule px-2 text-sm text-ink hover:bg-ground focus-visible:outline-2 focus-visible:outline-plan"
+            aria-label="Your day"
+            title="Your day"
+            @click="showYourDay"
+          >
+            <UIcon name="i-heroicons-list-bullet" class="h-4 w-4 text-ink-2" />
+            <span class="hidden sm:inline">Your day</span>
+          </button>
           <UPopover v-model:open="showReminders" :content="{ align: 'end' }">
             <button
               type="button"
